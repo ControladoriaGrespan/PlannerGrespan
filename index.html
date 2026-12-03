@@ -1443,12 +1443,13 @@ V['orc-fill']={title:'Orçamento — preenchimento',sub:()=>cyc(SES.orc).name+' 
    <label class="chk"><input type="checkbox" data-chg="setui" data-k="fillOnly" ${only?'checked':''}> Mostrar só as linhas fora do limite</label>
    <label class="chk"><input type="checkbox" data-chg="setui" data-k="fillRef" ${ref?'checked':''}> Mostrar ${C.refYear} mês a mês</label>
    <label class="chk"><input type="checkbox" data-chg="setui" data-k="fillHideZero" ${hideZ?'checked':''}> Ocultar linhas sem valor</label>
+   ${accSearchBox(smode?'sensQ':'fillQ')}
    <span class="sp"></span><span id="pendcnt">${pendHtml(ev)}</span>
    <span class="muted">Prazo: ${fmtDate(P(cy).calendar.due)}${dl<0?` <span class="neg">(vencido)</span>`:''}</span></div>
   ${legendVar()}
   ${sensitiveMode()?`<div class="note" style="margin-top:8px"><b>Envio:</b> depois de preencher as contas sensíveis deste centro de custo, clique em <b>Enviar para aprovação</b> no topo. Cada centro de custo é enviado separadamente. O gestor do CC ${h(cc)} envia apenas as contas normais.</div>`:''}
   ${!sensitiveMode()&&isSensitiveUser(me())?`<div class="note" style="margin-top:8px"><b>Preenchimento normal:</b> contas marcadas como sensíveis ficam ocultas. Elas são preenchidas somente pelo Centro de Custo responsável definido em <b>Configurações → Responsáveis sensíveis</b>, através do menu <b>Contas sensíveis</b>.</div>`:''}
-  <div class="gridwrap" style="margin-top:10px">${gridHtml(cy,cc,ev,editable,{only,ref,hideZ})}</div>
+  <div class="gridwrap" style="margin-top:10px">${gridHtml(cy,cc,ev,editable,{only,ref,hideZ,q:ui(smode?'sensQ':'fillQ','')})}</div>
   <p class="muted" style="font-size:12px;margin-top:8px">Digite valores em reais (aceita 1.234,56). Enter desce para a linha seguinte; colar um bloco copiado do Excel preenche a partir da célula selecionada. A memória de cálculo é obrigatória apenas nas linhas acima do limite de variação. Para preencher no Excel: <b>Exportar XLSX</b> → preencha a 1ª aba (a aba <i>Visão Tabulada</i> se atualiza sozinha) → salve → <b>Importar XLSX</b>. As alterações são gravadas automaticamente no Supabase.</p>`;
 },after(){const f=SES.params&&SES.params.focus;if(f){SES.params.focus=null;focusRow(f)}}};
 V['orc-sensitive']={title:'Orçamento — contas sensíveis',sub:()=>cyc(SES.orc).name+' · preenchimento por responsável',render(){
@@ -1488,11 +1489,12 @@ ACT.spktl=el=>{const o=el.dataset.owner;const p=spk(o);const tl=[...p.timeline].
 function pendHtml(ev){const n=ev.pending.length;return n?`<span class="fr fr-r"><i>✕</i>${n} linha${n>1?'s':''} exige${n>1?'m':''} memória de cálculo</span>`:`<span class="fr fr-g"><i>✓</i>Nenhuma memória pendente</span>`}
 function gridHtml(cy,cc,ev,editable,o){
   const C=cyc(cy);const {tb,ta}=gridSums(cy,cc,ev);const b=ev.b;const colKey=`tree48_${cy}_${cc}_${sensitiveMode()?'s':'n'}`;const col=ui(colKey,{});
-  let show=ev.codes.filter(c=>(sensitiveMode()?isSensitiveAccount(c):!isSensitiveAccount(c))).filter(c=>{const e=ev.lines[c];if(o.only&&!(['y','r','k'].includes(e.color)||(e.review&&!e.review.archived)))return false;if(o.hideZ&&e.none&&!e.memo)return false;return true});
+  const qMatch=accSearchMatcher(o.q);
+  let show=ev.codes.filter(c=>(sensitiveMode()?isSensitiveAccount(c):!isSensitiveAccount(c))).filter(c=>{const e=ev.lines[c];if(qMatch&&!qMatch(c))return false;if(o.only&&!(['y','r','k'].includes(e.color)||(e.review&&!e.review.archived)))return false;if(o.hideZ&&e.none&&!e.memo)return false;return true});
   const syn=new Set();show.forEach(c=>codeAncestors(c).forEach(a=>syn.add(a)));
   // Uma conta-pai só é ocultada se algum PAI ACIMA dela estiver recolhido.
   // A própria conta clicada nunca desaparece.
-  const hiddenParent=code=>codeAncestors(code).some(a=>col[a]);
+  const hiddenParent=code=>!qMatch&&codeAncestors(code).some(a=>col[a]);
   let rows='';
   S.accounts.forEach(a=>{const c=a.code;
     if(a.level===5&&((sensitiveMode()&&!isSensitiveAccount(a))||(!sensitiveMode()&&isSensitiveAccount(a))))return;
@@ -1509,6 +1511,7 @@ function gridHtml(cy,cc,ev,editable,o){
       <td><input class="memo ${e.blocking?'req':''}" id="m-${c}" data-inp="memo" data-code="${c}" value="${h(e.memo||'')}" placeholder="${e.required?'Obrigatória — explique a variação':'Opcional'}" ${(ed||(fx&&editable&&canEditLine(me(),cc,c,cy)&&a.active&&lib))?'':'disabled'} title="${h(e.memo||'')}${fx&&!(L&&(L.memo||'').trim())?' — preenchida automaticamente; pode ser substituída por um texto seu':''}" aria-label="Memória de cálculo ${h(a.name)}"></td></tr>`;
     if(rv)rows+=`<tr class="revnote" id="rn-${c}"><td colspan="18">↩ <b>Revisão solicitada por ${h(uname(rv.by))} (${h(rv.role)}) em ${fmtDT(rv.at)}:</b> ${h(rv.comment)} <span class="pill" id="ra-${c}">${rv.adjusted?'Ajustada — será reenviada':'Aguardando ajuste'}</span></td></tr>`;
   });
+  if(!rows&&qMatch)rows=`<tr><td colspan="18" class="empty">Nenhuma conta encontrada para "${h(o.q)}". <button class="lnk" data-act="clrq" data-k="${sensitiveMode()?'sensQ':'fillQ'}">Limpar busca</button></td></tr>`;
   if(!rows){const q=budgetEligibility(cy,cc);rows=`<tr><td colspan="18" class="empty">${o.only?'Nenhuma linha fora do limite. ':`Nenhuma conta disponível para este centro de custo. <span class="faint">Diagnóstico: ${q.active.length} analíticas ativas · ${q.released.length} liberadas na matriz · ${q.normal.length} normais · ${q.sensitive.length} sensíveis${q.sens?` · ${(q.assigned||[]).length} atribuídas ao seu responsável`:''}.</span> `}${o.only?'<button class="lnk" data-act="setui" data-k="fillOnly" data-v="false">Mostrar todas</button>':''}</td></tr>`;}
   return `<table class="g"><thead><tr><th class="acc">Conta contábil</th><th class="num" title="Fechamento Estimado ${C.refYear}: realizado dos meses fechados + projeção">Total ${C.refYear}<br><span style="font-weight:400">Fech. Est.</span></th>${MONTHS.map(m=>`<th class="num">${m}/${String(C.year).slice(2)}</th>`).join('')}<th class="num">Total ${C.year}</th><th class="num">Var. %</th><th>Farol</th><th>Memória de cálculo</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -2112,16 +2115,25 @@ ACT.xoxr=()=>{const cy=SES.orc;const C=cyc(cy);const rm=realMonths(cy);const ccs
   writeBook([{name:'Orçado x Realizado',ws:buildSheet({cols,rows,freeze:{r:1,c:3}})}],`orcado_realizado_${C.year}_${fileStamp()}.xlsx`)};
 
 /* ---------- DRE ---------- */
+// v67: busca de conta por nome ou código (sem acento/maiúsculas). Uma conta-pai encontrada traz todas as filhas.
+function accSearchMatcher(q){const t=bfNorm(q||'');if(!t)return null;
+  const hit=code=>{const a=IDX.acc[code];return !!a&&(String(code).startsWith(t)||String(code).includes(t)||bfNorm(a.name).includes(t))};
+  return code=>hit(code)||codeAncestors(code).some(hit)}
+function accSearchBox(k){const v=ui(k,'');return `<span class="row" style="gap:4px;align-items:center"><input id="q-${k}" class="inp" data-inp="searchq" data-k="${k}" value="${h(v)}" placeholder="Buscar conta: nome ou código" style="min-width:250px" aria-label="Buscar conta por nome ou código">${v?`<button class="btn sm" data-act="clrq" data-k="${k}" title="Limpar busca">×</button>`:''}</span>`}
+INP.searchq=el=>{setUi(el.dataset.k,el.value);clearTimeout(window._sqT);const id=el.id;window._sqT=setTimeout(()=>{rerender();const n=document.getElementById(id);if(n){n.focus();const L=n.value.length;n.setSelectionRange(L,L)}},300)};
+ACT.clrq=el=>{setUi(el.dataset.k,'');rerender()};
 // v67: valores da DRE por centro de custo (para o último nível do drilldown)
 function dreByCC(src,ccs,cy=SES.orc){const out={};ccs.forEach(cc=>{const v=dreSource(src,[cc],cy);Object.entries(v).forEach(([code,arr])=>{if(!IDX.acc[code])return;const sg=dreSign(code);(out[code]=out[code]||{})[cc]=(arr||Z12()).map(x=>(+x||0)*sg)})});return out}
 // Linhas visíveis conforme o que está aberto: conta só aparece se todos os pais estão abertos;
 // conta analítica aberta mostra seus centros de custo.
-function dreTreeRows(rows,byCC,hideZ,open){const out=[];const nz=v=>v.some(x=>Math.abs(x)>0.004);
-  const vis=code=>{let p=IDX.acc[code]&&IDX.acc[code].parent,d=0;while(p&&d<20){if(!open[p])return false;p=IDX.acc[p]&&IDX.acc[p].parent;d++}return true};
+function dreTreeRows(rows,byCC,hideZ,open,q){const out=[];const nz=v=>v.some(x=>Math.abs(x)>0.004);
+  // com busca: mostra as contas encontradas (e as filhas de uma conta-pai encontrada) e o caminho até elas
+  const m=accSearchMatcher(q);let path=null;if(m){path=new Set();rows.forEach(r=>{if(!r.sub&&m(r.code)&&!(hideZ&&!nz(r.v))){path.add(r.code);codeAncestors(r.code).forEach(a=>path.add(a))}})}
+  const vis=code=>{if(path)return path.has(code);let p=IDX.acc[code]&&IDX.acc[code].parent,d=0;while(p&&d<20){if(!open[p])return false;p=IDX.acc[p]&&IDX.acc[p].parent;d++}return true};
   rows.forEach(r=>{if(r.sub){out.push(r);return}if(hideZ&&!nz(r.v))return;if(!vis(r.code))return;
     const ccMap=r.leaf?(byCC[r.code]||{}):null;const ccList=ccMap?Object.keys(ccMap).filter(cc=>nz(ccMap[cc])).sort():[];
     const kids=(IDX.kids[r.code]||[]).length;const canOpen=r.leaf?ccList.length>0:kids>0;
-    out.push({...r,canOpen,open:!!open[r.code]});
+    out.push({...r,canOpen,open:path?(r.leaf?!!open[r.code]:true):!!open[r.code]});
     if(r.leaf&&open[r.code])ccList.forEach(cc=>out.push({cc,code:r.code,level:6,v:ccMap[cc]}))});
   return out}
 ACT.dretog=el=>{const o=Object.assign({},ui('dreOpen',{}));o[el.dataset.code]=!o[el.dataset.code];setUi('dreOpen',o);rerender()};
@@ -2133,12 +2145,14 @@ V.dre={title:'DRE — Demonstração do Resultado',sub:()=>cyc(SES.orc).name+' �
   let html=`<div class="bar"><span class="muted">Fonte:</span>${seg('dreSrc',[['env','Enviado para aprovação'],['aprov','Aprovado final'],['vig','Todo o orçado (inclui rascunho)'],['baseline','Baseline'],['real','Realizado'],['base','Fech. Est. '+C.refYear]],src)}
     ${ccSelect('dreCC',ccSel,{all:true,allLabel:'Todos os centros de custo',list:S.ccs.filter(c=>c.active)})}
     <label class="chk"><input type="checkbox" data-chg="setui" data-k="dreHideZero" ${hideZ?'checked':''}> Ocultar contas sem valor</label><span class="sp"></span><button class="btn" data-act="xdre">Exportar XLSX</button></div>
-  <div class="bar"><span class="muted">Abrir até:</span>${[['1','Nível 1'],['2','Nível 2'],['3','Nível 3'],['4','Nível 4'],['5','Nível 5'],['6','Centro de custo']].map(([l,t])=>`<button class="btn sm" data-act="drelvl" data-l="${l}">${t}</button>`).join('')}<span class="muted" style="font-size:12px">Clique em ▸ para abrir uma conta; na conta analítica, ▸ mostra os centros de custo.</span></div>`;
+  <div class="bar"><span class="muted">Abrir até:</span>${[['1','Nível 1'],['2','Nível 2'],['3','Nível 3'],['4','Nível 4'],['5','Nível 5'],['6','Centro de custo']].map(([l,t])=>`<button class="btn sm" data-act="drelvl" data-l="${l}">${t}</button>`).join('')}<span class="sp"></span>${accSearchBox('dreQ')}</div><div class="muted" style="font-size:12px;margin:-4px 0 8px">Clique em ▸ para abrir uma conta; na conta analítica, ▸ mostra os centros de custo. A busca mostra a conta encontrada com o caminho até ela.</div>`;
   if(src==='env'||src==='aprov')html+=`<div class="note" style="margin-bottom:10px">${src==='env'?'Inclui tudo o que já foi <b>enviado para aprovação</b> (enviado, aprovado pela Controladoria ou aprovado final)':'Inclui apenas o que tem <b>aprovação final</b>'}: contas normais pelo status do centro de custo e contas sensíveis pelo envio do responsável de cada CC. Contas normais: <b>${cov.nCC} de ${cov.tot}</b> CC(s) enviados · contas sensíveis: <b>${cov.pkSent} de ${cov.pkTot}</b> envio(s).</div>`;
   html+=`<div class="panel flush"><div class="tw" style="max-height:calc(100vh - 280px);overflow:auto"><table class="t"><thead><tr><th>Conta</th>${MONTHS.map(m=>`<th class="num">${m}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>`;
   // v67: drilldown 1 → 2 → 3 → 4 → 5 → Centro de Custo
   const byCC=dreByCC(src,ccs,cy);
-  dreTreeRows(dreR,byCC,hideZ,ui('dreOpen',{})).forEach(r=>{const t=sum(r.v);
+  const dreQ=ui('dreQ','');const treeRows=dreTreeRows(dreR,byCC,hideZ,ui('dreOpen',{}),dreQ);
+  if(dreQ&&!treeRows.some(r=>!r.sub))html+=`<tr><td colspan="14" class="empty">Nenhuma conta encontrada para "${h(dreQ)}". <button class="lnk" data-act="clrq" data-k="dreQ">Limpar busca</button></td></tr>`;
+  treeRows.forEach(r=>{const t=sum(r.v);
     const tog=r.canOpen?`<button class="tog" data-act="dretog" data-code="${h(r.code)}" aria-label="${r.open?'Recolher':'Expandir'}">${r.open?'▾':'▸'}</button>`:'<span class="tog"></span>';
     const label=r.sub?`<b>${h(r.name)}</b>`:(r.cc?`<span class="muted">CC</span> <b>${h(r.cc)}</b> ${h(ccName(r.cc))}`:`${tog}<span class="code">${h(r.code)}</span>${r.leaf?h(r.name):`<b>${h(r.name)}</b>`}`);
     html+=`<tr class="${r.sub?'syn l1':(r.cc?'':(r.leaf?'':'syn l'+r.level))}"><td class="ind${r.sub?1:(r.cc?6:(r.level||1))}">${label}</td>${r.v.map(v=>`<td class="num${negCls(v)}">${n0(v)}</td>`).join('')}<td class="num${negCls(t)}"><b>${n0(t)}</b></td></tr>`});
@@ -2986,11 +3000,20 @@ ACT.fullexport=async()=>{
 
 </script>
 <script>
+function bootSplash(){const app=document.getElementById('app');if(!app)return;
+  app.innerHTML=`<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;font-family:var(--f-ui);color:var(--muted)">
+    ${typeof GRESPAN_LOGO!=='undefined'&&GRESPAN_LOGO?`<img src="${GRESPAN_LOGO}" alt="Grespan" style="height:48px">`:''}
+    <div style="font-size:18px;color:var(--text);font-weight:600">Planner</div>
+    <div class="prog" style="width:220px"><span style="width:35%;animation:bootbar 1.2s ease-in-out infinite alternate"></span></div>
+    <div>Carregando seus dados…</div>
+    <style>@keyframes bootbar{from{margin-left:0}to{margin-left:65%}}</style></div>`}
 (async function bootstrap(){
   // Nunca deixar a aplicação em branco enquanto a sessão/Supabase é carregada.
   try{
     load();
-    render();
+    // v67: ao recarregar (F5) com sessão anterior, mostra "Carregando…" em vez de piscar a tela de login
+    // enquanto a sessão é conferida e os dados vêm do Supabase.
+    if(SES.user)bootSplash();else render();
   }catch(e){
     console.error('Erro ao inicializar estado local:',e);
     try{localStorage.removeItem(APP_KEY);localStorage.removeItem(SES_KEY);S=emptyState();SES={user:null,route:'home',pe:null,orc:null,module:null};render()}catch(_){}
