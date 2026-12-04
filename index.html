@@ -1741,6 +1741,7 @@ V['orc-queue']={title:'Orçamento — fila de aprovação',sub:()=>`${cyc(SES.or
   const keys=[...list.map(c=>c.id),...plist.map(o=>'pkg:'+o)];let sel=ui('qcc',null);if(!keys.includes(sel))sel=keys[0];
   let html=`<div class="tabs"><button class="${tab==='pend'?'on':''}" data-act="setui" data-k="qtab" data-v="pend">Aguardando minha aprovação (${q.length+pq.length})</button>${isDir(u)?`<button class="${tab==='aprov'?'on':''}" data-act="setui" data-k="qtab" data-v="aprov">Aprovados — solicitar revisão (${appr.length+pappr.length})</button>`:''}<button class="${tab==='all'?'on':''}" data-act="setui" data-k="qtab" data-v="all">Todos em aprovação (${inflow.length+pin.length})</button></div>`;
   if(!keys.length)return html+`<div class="empty">${tab==='pend'?'Nenhum orçamento aguardando sua aprovação.':'Nada nesta lista.'}</div>`;
+  if(tab==='pend'&&q.length+pq.length>0)html+=`<div class="bar" style="margin-bottom:0"><span class="sp"></span><button class="btn" data-act="qbulkret" title="Escolha vários centros de custo e devolva todos de uma vez, com um comentário (e, se quiser, a conta que faltou)">↩ Devolver vários para ajuste</button></div>`;
   html+=`<div class="bar">${list.length?'<span class="muted">Contas normais:</span>':''}${list.map(c=>{const ev=evalBudget(SES.orc,c.id);return `<button class="btn ${c.id===sel?'pri':''}" data-act="setui" data-k="qcc" data-v="${c.id}">${h(c.name)} ${farolShort(ev.worst)}</button>`}).join('')}
     ${plist.length?'<span class="muted" style="margin-left:8px">Contas sensíveis:</span>':''}${plist.map(o=>{const ep=evalPackage(o);return `<button class="btn ${'pkg:'+o===sel?'pri':''}" data-act="setui" data-k="qcc" data-v="pkg:${h(o)}">${h(ccName(ep.cc))} — sensíveis (${h(ep.owner)}) ${farolShort(ep.worst)}</button>`}).join('')}</div>`;
   if(String(sel).startsWith('pkg:'))return html+pkgQueueHtml(sel.slice(4),u);
@@ -1792,6 +1793,39 @@ ACT.qreturn=el=>{const cc=el.dataset.cc;const b=bud(cc);const u=me();
   modal(`Devolver ao gestor — ${ccName(cc)}`,`<p>O orçamento de contas normais de <b>${h(ccName(cc))}</b> volta para <b>Em ajuste</b>. O gestor preenche as contas normais (se houver) e envia de novo.</p><label class="fld">Comentário (opcional)<textarea id="qr-c">Envio sem contas normais preenchidas.</textarea></label>`,
   [{label:'Cancelar'},{label:'Devolver',cls:'pri',fn:()=>{const c=document.getElementById('qr-c').value.trim();const role=PROFILE[u.profile];
     b.status='EM_AJUSTE';logT(b,`Devolvido pela ${role} sem linhas marcadas`,c,'rev');saveNow();toast('Devolvido ao gestor.','ok');rerender()}}])};
+
+/* ---------- v68: devolução em lote (vários CCs de uma vez) ---------- */
+// Itens: 'cc:<CC>' (contas normais) e 'pkg:<RESP|CC>' (contas sensíveis). Conta opcional marcada para revisão
+// em cada item onde ela existe (ex.: linha que o responsável deixou de preencher).
+function bulkRetItems(u=me()){return [...queueFor(u).map(c=>({k:'cc:'+c.id,cc:c.id,label:`${ccName(c.id)} — contas normais`,sens:false})),...pkgQueueFor(u).map(o=>{const {owner,cc}=pkParts(o);return{k:'pkg:'+o,cc,owner,label:`${ccName(cc)} — sensíveis (${owner})`,sens:true}})]}
+function bulkRetCode(){const v=(document.getElementById('br-acc')||{}).value||'';const c=v.split(' — ')[0].trim();return IDX.acc[c]&&IDX.acc[c].level===5?c:(v.trim()?null:'')}
+ACT.qbulkret=()=>{const u=me();const items=bulkRetItems(u);if(!items.length){toast('Nada aguardando sua aprovação.','err');return}
+  const hasS=items.some(i=>i.sens),hasN=items.some(i=>!i.sens);
+  const accs=S.accounts.filter(a=>a.level===5&&a.active);
+  modal('Devolver vários para ajuste',`<p class="muted" style="margin-top:0">Marque os centros de custo que voltam para <b>Em ajuste</b>. Cada um volta para quem enviou (gestor do CC ou responsável pelas contas sensíveis), com o seu comentário.</p>
+    <div class="bar" style="margin:0 0 6px"><button class="lnk" data-act="brsel" data-v="all">Marcar todos</button>${hasS?' · <button class="lnk" data-act="brsel" data-v="sens">Só sensíveis</button>':''}${hasN?' · <button class="lnk" data-act="brsel" data-v="norm">Só normais</button>':''} · <button class="lnk" data-act="brsel" data-v="none">Desmarcar</button><span class="sp"></span><span class="muted" id="br-n">0 selecionado(s)</span></div>
+    <div style="max-height:300px;overflow:auto;border:1px solid var(--line,#e5e7eb);border-radius:8px;padding:6px 10px;columns:2">${items.map(i=>`<label class="chk" style="display:block;break-inside:avoid;margin:3px 0"><input type="checkbox" class="br-it" data-k="${h(i.k)}" data-s="${i.sens?1:0}" data-chg="brcount"> ${h(i.label)}</label>`).join('')}</div>
+    <label class="fld" style="margin-top:10px">Conta a ajustar (opcional)<input class="inp" id="br-acc" list="br-accl" placeholder="Digite o código ou nome — ex.: 5.2.01.06.005"><datalist id="br-accl">${accs.map(a=>`<option value="${h(a.code+' — '+a.name)}">`).join('')}</datalist></label>
+    <div class="muted" style="font-size:12px;margin-top:-4px">Se informada, a conta fica marcada como <b>devolvida para ajuste</b> em cada CC selecionado onde ela pode ser orçada — mesmo sem valor preenchido.</div>
+    <label class="fld">Comentário (obrigatório)<textarea id="br-c" placeholder="Ex.: falta preencher Vale-Transporte"></textarea></label>`,
+  [{label:'Cancelar'},{label:'Devolver selecionados',cls:'pri',fn:()=>{
+    const ks=[...document.querySelectorAll('.br-it:checked')].map(x=>x.dataset.k);if(!ks.length){toast('Marque ao menos um centro de custo.','err');return false}
+    const c=document.getElementById('br-c').value.trim();if(!c){toast('Escreva o comentário da devolução.','err');return false}
+    const code=bulkRetCode();if(code===null){toast('Conta não encontrada: escolha uma da lista ou deixe em branco.','err');return false}
+    const role=PROFILE[u.profile],now=new Date().toISOString();let marked=0;const skipped=[];
+    ks.forEach(k=>{const it=items.find(i=>i.k===k);if(!it)return;
+      let mk=false;
+      if(code){const ok=it.sens?pkgCells(it.k.slice(4)).some(x=>x.code===code):(!isSensitiveAccount(code)&&matrixEnabled(it.cc,code));
+        if(ok){lineOf(bud(it.cc),code).review={by:u.id,role,comment:c,at:now,adjusted:false};mk=true;marked++}else skipped.push(ccName(it.cc))}
+      const txt=`Devolução em lote${mk?` — conta ${code} ${accName(code)}`:''}: ${c}`;
+      if(it.sens){const p=spk(it.k.slice(4));if(p.status!=='ENVIADO'&&p.status!=='APROV_CTRL')return;p.status='EM_AJUSTE';p.adjustBy=isDir(u)?'DIR':'CTRL';logP(p,`Reprovado pela ${role} — devolvido para ajuste`,txt,'rev')}
+      else{const b=bud(it.cc);if(b.status!=='ENVIADO'&&b.status!=='APROV_CTRL')return;b.status='EM_AJUSTE';logT(b,`Revisão solicitada pela ${role}`,txt,'rev')}
+    });
+    saveNow();toast(`${ks.length} devolvido(s) para ajuste${code?` · conta marcada em ${marked}`:''}.`,'ok');
+    if(skipped.length)toast(`A conta ${code} não se aplica a: ${skipped.join(', ')} — esses foram devolvidos só com o comentário.`,'warn');
+    rerender()}}],true)};
+ACT.brsel=el=>{const v=el.dataset.v;document.querySelectorAll('.br-it').forEach(x=>{x.checked=v==='all'||(v==='sens'&&x.dataset.s==='1')||(v==='norm'&&x.dataset.s==='0')});CHG.brcount()};
+CHG.brcount=()=>{const n=document.querySelectorAll('.br-it:checked').length;const e=document.getElementById('br-n');if(e)e.textContent=n+' selecionado(s)'};
 
 /* ---------- v68: ajuste direto da Controladoria durante a aprovação ---------- */
 // A Controladoria altera valores/memória de uma linha enviada sem devolver à área.
