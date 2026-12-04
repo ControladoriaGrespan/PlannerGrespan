@@ -1301,8 +1301,8 @@ const DB_EDITABLE_STATUS=['rascunho','revisao_controladoria','revisao_diretoria'
 let BUD_SIG={},BUD_SYNC_T=null,BUD_SYNCING=false,BUD_SYNC_AGAIN=false,BUD_SYNC_ERR=null;
 function budSig(b){const L={};Object.keys(b.lines||{}).sort().forEach(c=>{const x=b.lines[c];L[c]=[(x.m||[]).map(v=>Math.round((+v||0)*100)),x.memo||'',x.review&&!x.review.archived?(x.review.comment||x.review.note||''):null]});return JSON.stringify([b.status,b.version,L,(b.timeline||[]).length])}
 // workflow_history não tem colunas de ação/tipo: gravamos {action,comment,kind,version} como JSON em comment.
-function wfEncode(t){return JSON.stringify({v:1,action:t.action||'',comment:t.comment||'',kind:t.kind||'',version:t.version||1,by:t.by||''})}
-function wfDecode(txt,toStatus,userId){try{const o=JSON.parse(txt);if(o&&o.v===1){if(o.by&&userId)USER_NAMES[userId]=o.by;return{action:o.action,comment:o.comment||'',kind:o.kind||'',version:o.version||1,status:toStatus,by:o.by||''}}}catch(e){}return{action:STATUS[toStatus]||DB_STATUS_TO_UI[toStatus]||toStatus||'Atualização',comment:txt||'',kind:'',version:1,status:toStatus}}
+function wfEncode(t){const o={v:1,action:t.action||'',comment:t.comment||'',kind:t.kind||'',version:t.version||1,by:t.by||''};if(t.code)o.code=t.code;if(t.cc)o.cc=t.cc;if(t.note)o.note=t.note;return JSON.stringify(o)}
+function wfDecode(txt,toStatus,userId){try{const o=JSON.parse(txt);if(o&&o.v===1){if(o.by&&userId)USER_NAMES[userId]=o.by;return{action:o.action,comment:o.comment||'',kind:o.kind||'',version:o.version||1,status:toStatus,by:o.by||'',code:o.code||'',cc:o.cc||'',note:o.note||''}}}catch(e){}return{action:STATUS[toStatus]||DB_STATUS_TO_UI[toStatus]||toStatus||'Atualização',comment:txt||'',kind:'',version:1,status:toStatus}}
 async function persistTimeline(b,entityType='budget',toStatus){
   const pend=(b.timeline||[]).filter(t=>!t.dbid&&!t.dbSending);if(!pend.length||!b.dbid)return;
   const uid=AUTH_SESSION?.user?.id||null;pend.forEach(t=>t.dbSending=true);
@@ -1513,6 +1513,7 @@ function gridHtml(cy,cc,ev,editable,o){
       ${m.map((v,i)=>`<td class="num"><input class="cell ${fx?'fxauto':''}" data-inp="cell" data-code="${c}" data-m="${i}" id="c-${c}-${i}" value="${v?accountN2(c,v):''}" ${ed?'':'disabled'} ${fx?'title="Calculado automaticamente pela fórmula ativa. A fórmula prevalece sobre a digitação manual."':''} aria-label="${h(a.name)} ${MONTHS[i]}" inputmode="decimal">${o.ref?`<span class="ref2">${accountN2(c,bm[i])}</span>`:''}</td>`).join('')}
       <td class="num" id="t-${c}"><b>${n0(e.bu)}</b></td><td class="num" id="v-${c}">${varCell(e)}</td><td id="f-${c}" title="${h(limitTitle(e))}">${farolShort(e.color)}</td>
       <td><input class="memo ${e.blocking?'req':''}" id="m-${c}" data-inp="memo" data-code="${c}" value="${h(e.memo||'')}" placeholder="${e.required?'Obrigatória — explique a variação':'Opcional'}" ${(ed||(fx&&editable&&canEditLine(me(),cc,c,cy)&&a.active&&lib))?'':'disabled'} title="${h(e.memo||'')}${fx&&!(L&&(L.memo||'').trim())?' — preenchida automaticamente; pode ser substituída por um texto seu':''}" aria-label="Memória de cálculo ${h(a.name)}"></td></tr>`;
+    {const ca=ctrlAdjOf(cc,c,cy);if(ca)rows+=`<tr class="revnote" style="background:#eef4ff"><td colspan="18">✎ <b>Ajustado pela Controladoria</b> — ${h(ca.by||uname(ca.user))} em ${fmtDT(ca.at)}${ca.note?` (${h(ca.note)})`:''}: ${h(ca.comment)}</td></tr>`}
     if(rv)rows+=`<tr class="revnote" id="rn-${c}"><td colspan="18">↩ <b>Revisão solicitada por ${h(uname(rv.by))} (${h(rv.role)}) em ${fmtDT(rv.at)}:</b> ${h(rv.comment)} <span class="pill" id="ra-${c}">${rv.adjusted?'Ajustada — será reenviada':'Aguardando ajuste'}</span></td></tr>`;
   });
   if(!rows&&qMatch)rows=`<tr><td colspan="18" class="empty">Nenhuma conta encontrada para "${h(o.q)}". <button class="lnk" data-act="clrq" data-k="${sensitiveMode()?'sensQ':'fillQ'}">Limpar busca</button></td></tr>`;
@@ -1760,7 +1761,7 @@ V['orc-queue']={title:'Orçamento — fila de aprovação',sub:()=>`${cyc(SES.or
   <div class="panel flush" style="margin-top:10px"><div class="tw"><table class="t"><thead><tr>${canAct?'<th style="width:30px"><span class="sr" title="Selecionar para revisão">Rev.</span></th>':''}<th>Conta</th><th class="num">Fech. Est. ${cyc(SES.orc).refYear}</th><th class="num">Orçado ${cyc(SES.orc).year}</th><th class="num">Var. R$</th><th class="num">Var. %</th><th>Farol</th><th style="min-width:320px">Memória de cálculo</th><th></th></tr></thead><tbody>
   ${codes.map(c=>{const e=ev.lines[c];const L=b.lines[c]||{};const on=selMap[c]!==undefined;const prev=L.review&&L.review.archived?L.review:null;
     return `<tr class="${on?'hl':''}">${canAct?`<td><input type="checkbox" data-chg="qpick" data-cc="${sel}" data-code="${c}" ${on?'checked':''} aria-label="Selecionar ${c} para revisão"></td>`:''}<td><span class="code">${c}</span>${h(accName(c))}</td><td class="num">${brl(e.ba)}</td><td class="num">${brl(e.bu)}</td><td class="num${negCls(e.diff)}">${brl(e.diff)}</td><td class="num">${varCell(e)}</td><td title="${h(limitTitle(e))}">${farolShort(e.color)}</td>
-     <td style="white-space:normal">${e.memo?h(e.memo):'<span class="faint">—</span>'}${prev?`<div class="muted" style="font-size:11.5px;margin-top:3px">↩ Revisão anterior (${h(uname(prev.by))}): ${h(prev.comment)}</div>`:''}</td><td><button class="lnk" data-act="qexp" data-code="${c}">${exp[c]?'ocultar':'meses'}</button></td></tr>
+     <td style="white-space:normal">${e.memo?h(e.memo):'<span class="faint">—</span>'}${prev?`<div class="muted" style="font-size:11.5px;margin-top:3px">↩ Revisão anterior (${h(uname(prev.by))}): ${h(prev.comment)}</div>`:''}${ctrlAdjHtml(sel,c)}</td><td style="white-space:nowrap"><button class="lnk" data-act="qexp" data-code="${c}">${exp[c]?'ocultar':'meses'}</button>${canCtrlAdjust(u,sel,c)?` · <button class="lnk" data-act="qadj" data-cc="${sel}" data-code="${c}" title="Alterar valores desta linha sem devolver à área">ajustar</button>`:''}</td></tr>
      ${exp[c]?`<tr><td colspan="9"><div class="tw"><table class="t"><tr><th></th>${MONTHS.map(m=>`<th class="num">${m}</th>`).join('')}</tr><tr><td class="muted">${cyc(SES.orc).refYear}</td>${(baseOf(SES.orc,sel,c)||Z12()).map(v=>`<td class="num">${n0(v)}</td>`).join('')}</tr><tr><td><b>${cyc(SES.orc).year}</b></td>${(L.m||Z12()).map(v=>`<td class="num">${n0(v)}</td>`).join('')}</tr></table></div></td></tr>`:''}
      ${on?`<tr class="hl"><td></td><td colspan="8"><label class="fld">Detalhe da revisão para esta linha (obrigatório)<input class="inp" data-inp="qcomment" data-cc="${sel}" data-code="${c}" value="${h(selMap[c])}" placeholder="O que o gestor precisa ajustar nesta linha?"></label></td></tr>`:''}`}).join('')||'<tr><td colspan="9" class="empty">Nenhuma linha neste filtro.</td></tr>'}
   </tbody></table></div></div>`;
@@ -1792,6 +1793,33 @@ ACT.qreturn=el=>{const cc=el.dataset.cc;const b=bud(cc);const u=me();
   [{label:'Cancelar'},{label:'Devolver',cls:'pri',fn:()=>{const c=document.getElementById('qr-c').value.trim();const role=PROFILE[u.profile];
     b.status='EM_AJUSTE';logT(b,`Devolvido pela ${role} sem linhas marcadas`,c,'rev');saveNow();toast('Devolvido ao gestor.','ok');rerender()}}])};
 
+/* ---------- v68: ajuste direto da Controladoria durante a aprovação ---------- */
+// A Controladoria altera valores/memória de uma linha enviada sem devolver à área.
+// O ajuste fica na linha do tempo (kind 'cadj', com conta e CC) e aparece marcado na linha.
+function ctrlAdjOf(cc,code,cy=SES.orc){const s=streamOf(cc,code,cy);return [...(s.timeline||[])].reverse().find(t=>t.kind==='cadj'&&t.code===code&&(!t.cc||t.cc===cc)&&(t.version||1)===(s.version||1))||null}
+function canCtrlAdjust(u,cc,code,cy=SES.orc){return isCtrl(u)&&streamOf(cc,code,cy).status==='ENVIADO'}
+function ctrlAdjHtml(cc,code,cy=SES.orc){const a=ctrlAdjOf(cc,code,cy);return a?`<div class="adjnote" style="font-size:11.5px;margin-top:3px;color:var(--b,#1d4ed8)">✎ <b>Ajustado pela Controladoria</b> (${h(a.by||uname(a.user))}, ${fmtDT(a.at)})${a.note?` · ${h(a.note)}`:''}: ${h(a.comment)}</div>`:''}
+ACT.qadj=el=>{const cc=el.dataset.cc,code=el.dataset.code,u=me(),cy=SES.orc;
+  if(!canCtrlAdjust(u,cc,code,cy)){toast('Ajuste permitido somente à Controladoria, com a linha enviada para aprovação.','err');return}
+  if(activeBudgetFormula(code,cy)){toast('Conta calculada por fórmula: ajuste as contas de origem da fórmula.','err');return}
+  const b=bud(cc,cy),L=lineOf(b,code),m=(L.m||Z12()).slice();
+  modal(`Ajuste da Controladoria — ${ccName(cc)}`,`<p><span class="code">${code}</span> <b>${h(accName(code))}</b></p>
+    <p class="muted" style="margin-top:-6px">Os valores são gravados no orçamento enviado, sem devolver à área. O ajuste fica registrado na linha do tempo e marcado nesta linha.</p>
+    <div class="tw"><table class="t"><tr>${MONTHS.map(x=>`<th class="num">${x}</th>`).join('')}<th class="num">Total</th></tr>
+    <tr>${m.map((v,i)=>`<td><input class="inp" id="qa-${i}" style="width:92px;text-align:right" inputmode="decimal" value="${v?NF2.format(Math.abs(v)):''}"></td>`).join('')}<td class="num">${n0(sum(m))}</td></tr></table></div>
+    <label class="fld">Memória de cálculo<textarea id="qa-memo">${h(L.memo||'')}</textarea></label>
+    <label class="fld">Comentário do ajuste (obrigatório)<textarea id="qa-c" placeholder="Ex.: ajustado para o reajuste de 4,5% definido pela Diretoria"></textarea></label>`,
+  [{label:'Cancelar'},{label:'Salvar ajuste',cls:'pri',fn:()=>{
+    const c=document.getElementById('qa-c').value.trim();if(!c){toast('Escreva o comentário do ajuste.','err');return false}
+    const nv=[];for(let i=0;i<12;i++){const v=parseBR(document.getElementById('qa-'+i).value);if(isNaN(v)){toast(`Valor inválido em ${MONTHS[i]}.`,'err');return false}nv.push(signedAccountValue(code,v))}
+    const memo=document.getElementById('qa-memo').value;const before=sum(m),after=sum(nv);
+    const chM=nv.map((v,i)=>Math.abs(v-(m[i]||0))>0.004?MONTHS[i]:null).filter(Boolean);const chMemo=memo.trim()!==(L.memo||'').trim();
+    if(!chM.length&&!chMemo){toast('Nada foi alterado.','err');return false}
+    L.m=nv;L.memo=memo;markEditCodes(cc,[code],cy);
+    const s=streamOf(cc,code,cy);const note=[chM.length?`${chM.join(', ')}: ${n0(before)} → ${n0(after)}`:'',chMemo?'memória alterada':''].filter(Boolean).join(' · ');
+    (s===b?logT:logP)(s,`Ajuste da Controladoria — ${code} ${accName(code)}${lineIsSensitive(code)?` (CC ${cc})`:''}`,c,'cadj');Object.assign(s.timeline[s.timeline.length-1],{code,cc,note});
+    saveNow();toast('Ajuste gravado e registrado na linha do tempo.','ok');rerender()}}],true)};
+
 /* ---------- v66: aprovação dos pacotes de contas sensíveis ---------- */
 function pkgQueueHtml(o,u){
   const ep=evalPackage(o),p=ep.p,key='pkg:'+o;const canAct=(isCtrl(u)&&p.status==='ENVIADO')||(isDir(u)&&p.status==='APROV_CTRL')||(isDir(u)&&p.status==='APROVADO');
@@ -1809,7 +1837,7 @@ function pkgQueueHtml(o,u){
   <div class="panel flush" style="margin-top:10px"><div class="tw"><table class="t"><thead><tr>${canAct?'<th style="width:30px"><span class="sr">Rev.</span></th>':''}<th>Centro de custo</th><th>Conta</th><th class="num">Fech. Est. ${cyc(SES.orc).refYear}</th><th class="num">Orçado ${cyc(SES.orc).year}</th><th class="num">Var. R$</th><th class="num">Var. %</th><th>Farol</th><th style="min-width:280px">Memória de cálculo</th><th></th></tr></thead><tbody>
   ${rows.map(r=>{const e=r.e,k=r.cc+'|'+r.code,L=r.L||{},on=selMap[k]!==undefined,prev=L.review&&L.review.archived?L.review:null;
     return `<tr class="${on?'hl':''}">${canAct?`<td><input type="checkbox" data-chg="qpick" data-cc="${key}" data-code="${h(k)}" ${on?'checked':''} aria-label="Selecionar ${h(k)} para ajuste"></td>`:''}<td>${h(r.cc)}</td><td><span class="code">${r.code}</span>${h(accName(r.code))}</td><td class="num">${brl(e.ba)}</td><td class="num">${brl(e.bu)}</td><td class="num${negCls(e.diff)}">${brl(e.diff)}</td><td class="num">${varCell(e)}</td><td title="${h(limitTitle(e))}">${farolShort(e.color)}</td>
-     <td style="white-space:normal">${e.memo?h(e.memo):'<span class="faint">—</span>'}${prev?`<div class="muted" style="font-size:11.5px;margin-top:3px">↩ Revisão anterior (${h(uname(prev.by))}): ${h(prev.comment)}</div>`:''}</td><td><button class="lnk" data-act="qexp" data-code="${h(k)}">${exp[k]?'ocultar':'meses'}</button></td></tr>
+     <td style="white-space:normal">${e.memo?h(e.memo):'<span class="faint">—</span>'}${prev?`<div class="muted" style="font-size:11.5px;margin-top:3px">↩ Revisão anterior (${h(uname(prev.by))}): ${h(prev.comment)}</div>`:''}${ctrlAdjHtml(r.cc,r.code)}</td><td style="white-space:nowrap"><button class="lnk" data-act="qexp" data-code="${h(k)}">${exp[k]?'ocultar':'meses'}</button>${canCtrlAdjust(u,r.cc,r.code)?` · <button class="lnk" data-act="qadj" data-cc="${h(r.cc)}" data-code="${r.code}" title="Alterar valores desta linha sem devolver ao responsável">ajustar</button>`:''}</td></tr>
      ${exp[k]?`<tr><td colspan="10"><div class="tw"><table class="t"><tr><th></th>${MONTHS.map(m=>`<th class="num">${m}</th>`).join('')}</tr><tr><td class="muted">${cyc(SES.orc).refYear}</td>${(baseOf(SES.orc,r.cc,r.code)||Z12()).map(v=>`<td class="num">${n0(v)}</td>`).join('')}</tr><tr><td><b>${cyc(SES.orc).year}</b></td>${(L.m||Z12()).map(v=>`<td class="num">${n0(v)}</td>`).join('')}</tr></table></div></td></tr>`:''}
      ${on?`<tr class="hl"><td></td><td colspan="9"><label class="fld">Detalhe do ajuste para esta linha (obrigatório)<input class="inp" data-inp="qcomment" data-cc="${key}" data-code="${h(k)}" value="${h(selMap[k])}" placeholder="O que o responsável precisa ajustar nesta linha?"></label></td></tr>`:''}`}).join('')||'<tr><td colspan="10" class="empty">Nenhuma linha neste filtro.</td></tr>'}
   </tbody></table></div></div>`;
