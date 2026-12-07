@@ -829,11 +829,14 @@ function realMonths(cy=SES.orc){const y=cyc(cy).year;const ms=new Set(S.actuals.
 const DRE_LABELS={'4':'= LUCRO BRUTO','5':'= RESULTADO OPERACIONAL','6':'= RESULTADO ANTES DO IR/CSLL','7':'= RESULTADO LÍQUIDO DO EXERCÍCIO'};
 function dreSign(code){return isContraAcc(code)?-1:1}
 function isContraAcc(code){let c=code,d=0;while(c&&d<20){const a=IDX.acc[c];if(!a)break;if(/^\s*\(-\)/.test(a.name||''))return true;c=a.parent;d++}return false}
+// v68: 3 RECEITA e 3.1 Receita Operacional já somam as deduções (= líquida) e repetiriam o valor antes da
+// Receita Bruta; na DRE não viram linha: entram direto 3.1.01, 3.1.02, = RECEITA LÍQUIDA, 3.1.04 e 3.2.
+const DRE_SKIP=['3','3.1'];const dreSkip=code=>DRE_SKIP.includes(code)&&!!IDX.acc['3.1.01'];
 function dreRows(vals){
   const dv={};Object.entries(vals||{}).forEach(([c,arr])=>{if(IDX.acc[c])dv[c]=(arr||Z12()).map(x=>(+x||0)*dreSign(c))});
   const t=rollTree(dv);const rows=[];const acc=Z12();let rl=null;
   const roots=(S.accounts||[]).filter(a=>a.level===1).map(a=>a.code).sort(cmpCode);
-  const walk=code=>{const a=IDX.acc[code];if(!a)return;rows.push({code,name:a.name,level:a.level,v:(t[code]||Z12()).slice(),leaf:a.level===5});
+  const walk=code=>{const a=IDX.acc[code];if(!a)return;if(!dreSkip(code))rows.push({code,name:a.name,level:a.level,v:(t[code]||Z12()).slice(),leaf:a.level===5});
     (IDX.kids[code]||[]).slice().sort(cmpCode).forEach(walk);
     if(code==='3.1.02'&&IDX.acc['3.1.01']){const r=(t['3.1.01']||Z12()).slice();addArr(r,t['3.1.02']||Z12());rl=r;rows.push({sub:true,name:'= RECEITA LÍQUIDA',v:r.slice(),code:'=3.1.02',level:3})}};
   roots.forEach((r,i)=>{walk(r);addArr(acc,t[r]||Z12());if(i>0)rows.push({sub:true,name:DRE_LABELS[r]||'= RESULTADO ACUMULADO',v:acc.slice(),code:'='+r,level:1})});
@@ -2192,13 +2195,13 @@ ACT.clrq=el=>{setUi(el.dataset.k,'');rerender()};
 function dreByCC(src,ccs,cy=SES.orc){const out={};ccs.forEach(cc=>{const v=dreSource(src,[cc],cy);Object.entries(v).forEach(([code,arr])=>{if(!IDX.acc[code])return;const sg=dreSign(code);(out[code]=out[code]||{})[cc]=(arr||Z12()).map(x=>(+x||0)*sg)})});return out}
 // Linhas visíveis conforme o que está aberto: conta só aparece se todos os pais estão abertos;
 // conta analítica aberta mostra seus centros de custo.
-// v68: Receita Bruta e Deduções ficam sempre visíveis (mesmo zeradas ou com o grupo 3 recolhido),
+// v68: Receita Bruta e Deduções ficam sempre visíveis (mesmo zeradas),
 // para a DRE ler sempre Receita Bruta (-) Deduções = Receita Líquida.
 const DRE_PINNED=['3.1.01','3.1.02'];
 function dreTreeRows(rows,byCC,hideZ,open,q){const out=[];const nz=v=>v.some(x=>Math.abs(x)>0.004);
   // com busca: mostra as contas encontradas (e as filhas de uma conta-pai encontrada) e o caminho até elas
   const m=accSearchMatcher(q);let path=null;if(m){path=new Set();rows.forEach(r=>{if(!r.sub&&m(r.code)&&!(hideZ&&!nz(r.v))){path.add(r.code);codeAncestors(r.code).forEach(a=>path.add(a))}})}
-  const vis=code=>{if(path)return path.has(code);let p=IDX.acc[code]&&IDX.acc[code].parent,d=0;if(DRE_PINNED.includes(code))return true;while(p&&d<20){if(!open[p])return false;if(DRE_PINNED.includes(p))return true;p=IDX.acc[p]&&IDX.acc[p].parent;d++}return true};
+  const vis=code=>{if(path)return path.has(code);let p=IDX.acc[code]&&IDX.acc[code].parent,d=0;while(p&&d<20){if(!open[p]&&!dreSkip(p))return false;p=IDX.acc[p]&&IDX.acc[p].parent;d++}return true};
   rows.forEach(r=>{if(r.sub){out.push(r);return}if(hideZ&&!nz(r.v)&&!(!path&&DRE_PINNED.includes(r.code)))return;if(!vis(r.code))return;
     const ccMap=r.leaf?(byCC[r.code]||{}):null;const ccList=ccMap?Object.keys(ccMap).filter(cc=>nz(ccMap[cc])).sort():[];
     const kids=(IDX.kids[r.code]||[]).length;const canOpen=r.leaf?ccList.length>0:kids>0;
