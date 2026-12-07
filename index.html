@@ -1496,16 +1496,16 @@ function gridHtml(cy,cc,ev,editable,o){
   const qMatch=accSearchMatcher(o.q);
   let show=ev.codes.filter(c=>(sensitiveMode()?isSensitiveAccount(c):!isSensitiveAccount(c))).filter(c=>{const e=ev.lines[c];if(qMatch&&!qMatch(c))return false;if(o.only&&!(['y','r','k'].includes(e.color)||(e.review&&!e.review.archived)))return false;if(o.hideZ&&e.none&&!e.memo)return false;return true});
   const syn=new Set();show.forEach(c=>codeAncestors(c).forEach(a=>syn.add(a)));
-  // Uma conta-pai só é ocultada se algum PAI ACIMA dela estiver recolhido.
+  // Uma conta (pai ou analítica) é ocultada quando algum PAI ACIMA dela está recolhido.
   // A própria conta clicada nunca desaparece.
   const hiddenParent=code=>!qMatch&&codeAncestors(code).some(a=>col[a]);
   let rows='';
   S.accounts.forEach(a=>{const c=a.code;
     if(a.level===5&&((sensitiveMode()&&!isSensitiveAccount(a))||(!sensitiveMode()&&isSensitiveAccount(a))))return;
     if(a.level<5){if(!syn.has(c)||hiddenParent(c))return;const bm=tb[c]||Z12(),bt=sum(bm),at=sum(ta[c]);const cnt=rollupCounts(ev.lines,c);const w=worstOf(cnt);
-      rows+=`<tr class="syn l${a.level}" data-syn="${c}"><td class="acc ind${a.level}"><button class="tog" data-act="tog" data-code="${c}" aria-label="${col[c]?'Expandir hierarquia':'Recolher hierarquia'}" title="Recolhe/expande somente os níveis de contas-pai abaixo deste grupo. As contas analíticas liberadas nunca são ocultadas.">${col[c]?'▸':'▾'}</button><span class="code">${c}</span>${h(a.name)}</td>
+      rows+=`<tr class="syn l${a.level}" data-syn="${c}"><td class="acc ind${a.level}"><button class="tog" data-act="tog" data-code="${c}" aria-label="${col[c]?'Expandir hierarquia':'Recolher hierarquia'}" title="Recolhe/expande todas as contas abaixo deste grupo. Os valores continuam somados no total.">${col[c]?'▸':'▾'}</button><span class="code">${c}</span>${h(a.name)}</td>
       <td class="num ref">${n0(at)}</td>${bm.map((v,i)=>`<td class="num" id="s-${c}-${i}">${n0(v)}</td>`).join('')}<td class="num" id="t-${c}">${n0(bt)}</td><td class="num" id="v-${c}">${at?pct((bt-at)/Math.abs(at)):'—'}</td><td id="f-${c}">${w==='n'?'':farolShort(w)} ${countsHtml(cnt)}</td><td></td></tr>`;return}
-    if(!show.includes(c)||!matrixEnabled(cc,c,cy))return;
+    if(!show.includes(c)||!matrixEnabled(cc,c,cy)||hiddenParent(c))return;
     const e=ev.lines[c];const L=b.lines[c];const m=(L&&L.m)||Z12();const bm=baseOf(cy,cc,c)||Z12();const rv=e.review&&!e.review.archived?e.review:null;const inact=!a.active;const lib=matrixEnabled(cc,c,cy);
     const fxRules=activeBudgetFormulas(c,cy),fx=fxRules[0]||null;const ed=editable&&canEditLine(me(),cc,c,cy)&&a.active&&lib&&!fx;
     rows+=`<tr id="r-${c}" class="${rv?'rev':''} ${fx?'fxrow':''}" data-row="${c}"><td class="acc ind5" title="${h(a.name)}"><span class="code">${c}</span>${h(a.name)}${fx?` <span class="pill" title="${fxRules.length>1?`${fxRules.length} fórmulas ativas somadas nesta conta`:'Valor calculado automaticamente pela fórmula orçamentária'}">ƒx automático${fxRules.length>1?` · ${fxRules.length} regras`:''}</span>`:''}${inact?' <span class="pill">inativa</span>':''}${!lib?' <span class="pill" title="Conta não liberada para este CC na Matriz de Liberação">não liberada</span>':''}</td>
@@ -2192,11 +2192,14 @@ ACT.clrq=el=>{setUi(el.dataset.k,'');rerender()};
 function dreByCC(src,ccs,cy=SES.orc){const out={};ccs.forEach(cc=>{const v=dreSource(src,[cc],cy);Object.entries(v).forEach(([code,arr])=>{if(!IDX.acc[code])return;const sg=dreSign(code);(out[code]=out[code]||{})[cc]=(arr||Z12()).map(x=>(+x||0)*sg)})});return out}
 // Linhas visíveis conforme o que está aberto: conta só aparece se todos os pais estão abertos;
 // conta analítica aberta mostra seus centros de custo.
+// v68: Receita Bruta e Deduções ficam sempre visíveis (mesmo zeradas ou com o grupo 3 recolhido),
+// para a DRE ler sempre Receita Bruta (-) Deduções = Receita Líquida.
+const DRE_PINNED=['3.1.01','3.1.02'];
 function dreTreeRows(rows,byCC,hideZ,open,q){const out=[];const nz=v=>v.some(x=>Math.abs(x)>0.004);
   // com busca: mostra as contas encontradas (e as filhas de uma conta-pai encontrada) e o caminho até elas
   const m=accSearchMatcher(q);let path=null;if(m){path=new Set();rows.forEach(r=>{if(!r.sub&&m(r.code)&&!(hideZ&&!nz(r.v))){path.add(r.code);codeAncestors(r.code).forEach(a=>path.add(a))}})}
-  const vis=code=>{if(path)return path.has(code);let p=IDX.acc[code]&&IDX.acc[code].parent,d=0;while(p&&d<20){if(!open[p])return false;p=IDX.acc[p]&&IDX.acc[p].parent;d++}return true};
-  rows.forEach(r=>{if(r.sub){out.push(r);return}if(hideZ&&!nz(r.v))return;if(!vis(r.code))return;
+  const vis=code=>{if(path)return path.has(code);let p=IDX.acc[code]&&IDX.acc[code].parent,d=0;if(DRE_PINNED.includes(code))return true;while(p&&d<20){if(!open[p])return false;if(DRE_PINNED.includes(p))return true;p=IDX.acc[p]&&IDX.acc[p].parent;d++}return true};
+  rows.forEach(r=>{if(r.sub){out.push(r);return}if(hideZ&&!nz(r.v)&&!(!path&&DRE_PINNED.includes(r.code)))return;if(!vis(r.code))return;
     const ccMap=r.leaf?(byCC[r.code]||{}):null;const ccList=ccMap?Object.keys(ccMap).filter(cc=>nz(ccMap[cc])).sort():[];
     const kids=(IDX.kids[r.code]||[]).length;const canOpen=r.leaf?ccList.length>0:kids>0;
     out.push({...r,canOpen,open:path?(r.leaf?!!open[r.code]:true):!!open[r.code]});
