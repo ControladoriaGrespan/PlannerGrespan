@@ -1452,7 +1452,7 @@ V['orc-fill']={title:'Orçamento — preenchimento',sub:()=>cyc(SES.orc).name+' 
   return `
   <div class="bar">${ccSelect('cc',cc)}<span id="st-tag">${smode?pkgTags(owners,cy):stTag(b.status)}</span>${smode?'':`<span class="pill">v${b.version}</span>`}
    <span class="muted" id="lastedit">${b.lastEdit?`Última alteração: ${h(uname(b.lastEdit.user))} em ${fmtDT(b.lastEdit.at)}`:'Sem alterações'}</span><span class="sp"></span>
-   ${editable?`<button class="btn" data-act="frombase" data-cc="${cc}">Partir da base ${C.refYear}</button><button class="btn" data-act="savedraft" data-cc="${cc}">Salvar rascunho</button>`:''}
+   ${editable?`<button class="btn" data-act="frombase" data-cc="${cc}">Atualizar pela base ${C.refYear}</button><button class="btn" data-act="savedraft" data-cc="${cc}">Salvar rascunho</button>`:''}
    ${editable&&!sensitiveMode()?btnGo('orc-send','Enviar para aprovação',{cc},'pri'):''}
    ${smode?owners.map(k=>{const p=spk(k,cy);return EDITABLE.includes(p.status)?`<button class="btn pri" data-act="spksend" data-owner="${h(k)}">${p.status==='EM_AJUSTE'?'Reenviar':'Enviar'} para aprovação${owners.length>1?` (${h(pkParts(k).owner)})`:''}</button>`:''}).join(''):''}
    ${btnGo('orc-timeline','Linha do tempo',{cc})}<button class="btn" data-act="xfill" data-cc="${cc}">Exportar XLSX</button>${editable?`<button class="btn" data-act="bimpchoose" data-cc="${cc}" title="Importa a aba Visão Tabulada do arquivo exportado por este botão Exportar XLSX">Importar XLSX</button>`:''}</div>
@@ -1573,16 +1573,43 @@ ACT.focusrow=el=>focusRow(el.dataset.code);
 function focusRow(code){let tr=document.getElementById('r-'+code);if(!tr){const cc=curCC();const key=`tree48_${SES.orc}_${cc}_${sensitiveMode()?'s':'n'}`;const col=Object.assign({},ui(key,{}));codeAncestors(code).forEach(a=>col[a]=false);setUi(key,col);setUi('fillOnly',false);setUi('fillHideZero',false);rerender();tr=document.getElementById('r-'+code)}
   if(!tr)return;tr.scrollIntoView({block:'center'});tr.classList.remove('flash');void tr.offsetWidth;tr.classList.add('flash');const m=document.getElementById('m-'+code);if(m&&!m.disabled)m.focus({preventScroll:true})}
 ACT.savedraft=async el=>{const b=bud(el.dataset.cc);touchAccess(el.dataset.cc);if(!sensitiveMode()&&b.status==='NAO_ACESSADO')markEdit(b);saveNow();refreshGrid(el.dataset.cc);const ok=await syncBudgets();if(ok)toast('Rascunho salvo no Supabase às '+fmtDT(new Date().toISOString()).slice(11)+'.','ok')};
-ACT.frombase=el=>{const cc=el.dataset.cc;const C=cyc(SES.orc);
-  modal(`Partir da base ${C.refYear}`,`<p>Copia o Fechamento Estimado ${C.refYear} de cada conta para os 12 meses de ${C.year}, aplicando o percentual informado. Depois você pode refinar mês a mês.</p>
-   <div class="form"><label class="fld">Ajuste sobre a base (%)<input id="fb-pct" class="inp" value="0" inputmode="decimal"></label>
-   <label class="fld">Aplicar em<select id="fb-scope"><option value="empty">Somente linhas ainda sem valor</option><option value="all">Todas as linhas liberadas (sobrescreve)</option></select></label></div>
-   <p class="muted" style="font-size:12px">Use percentual negativo para redução. As memórias de cálculo já escritas são mantidas.</p>`,
-   [{label:'Cancelar'},{label:'Copiar base',cls:'pri',fn:()=>{const p=parseBR(document.getElementById('fb-pct').value);if(isNaN(p)){toast('Percentual inválido.','err');return false}const all=document.getElementById('fb-scope').value==='all';const b=bud(cc);let n=0;
-     const done=[];gridCodes(SES.orc,cc).forEach(c=>{if(!matrixEnabled(cc,c)||!IDX.acc[c].active||!canEditLine(me(),cc,c)||activeBudgetFormula(c,SES.orc))return;const bm=baseOf(SES.orc,cc,c);if(!bm)return;const L=lineOf(b,c);if(!all&&sum(L.m))return;L.m=bm.map(v=>Math.round(v*(1+p/100)*100)/100);if(L.review&&!L.review.archived)L.review.adjusted=true;n++;done.push(c)});
-     markEditCodes(cc,done);
-     if(sensitiveMode())[...new Set(done.map(c=>sensitiveOwnerFor(cc,c)))].forEach(o=>logP(spk(pkKey(o,cc)),`Aplicou a base ${C.refYear} com ajuste de ${NF1.format(p)}% no CC ${cc}`,`${done.filter(c=>sensitiveOwnerFor(cc,c)===o).length} linha(s) preenchida(s).`));
-     else logT(b,`Aplicou a base ${C.refYear} com ajuste de ${NF1.format(p)}%`,`${n} linha(s) preenchida(s).`);save();toast(`${n} linha(s) preenchidas a partir da base.`,'ok');rerender()}}])};
+// v69: escolhe as contas da base e o % de correção (um geral para as marcadas e/ou um próprio por conta)
+function fbPct(s){s=String(s==null?'':s).replace('%','').trim();if(!s)return null;if(/^[-−+]?\d+\.\d+$/.test(s))s=s.replace('.',',');return parseBR(s.replace(/^\+/,''))}
+function fbRows(cc,cy=SES.orc){const b=bud(cc,cy);const rows=[];let fx=0;gridCodes(cy,cc).forEach(c=>{const bm=baseOf(cy,cc,c);if(!bm||!bm.some(v=>Math.abs(+v||0)>0.004))return;if(!matrixEnabled(cc,c)||!IDX.acc[c].active||!canEditLine(me(),cc,c))return;if(activeBudgetFormula(c,cy)){fx++;return}rows.push({c,bm,cur:sum((b.lines[c]&&b.lines[c].m)||Z12())})});return{rows,fx}}
+function fbCalc(bm,p){return bm.map(v=>Math.round((+v||0)*(1+p/100)*100)/100)}
+function fbRefresh(){const g=fbPct((document.getElementById('fb-pct')||{}).value);let n=0,ba=0,nv=0,over=0;
+  document.querySelectorAll('.fb-row').forEach(tr=>{const ck=tr.querySelector('.fb-it').checked,inp=tr.querySelector('.fb-p');inp.placeholder=g!=null&&!isNaN(g)?NF2.format(g):'%';const own=fbPct(inp.value);const p=own!=null?own:g;const out=tr.querySelector('.fb-new');
+    if(!ck){out.textContent='—';return}n++;const bm=baseOf(SES.orc,tr.dataset.cc,tr.dataset.code)||Z12();if(+tr.dataset.cur)over++;
+    if(p==null||isNaN(p)){out.textContent=p==null?'informe o %':'% inválido';return}const t=sum(fbCalc(bm,p));ba+=sum(bm);nv+=t;out.textContent=n0(t)});
+  const e=document.getElementById('fb-n');if(e)e.innerHTML=`<b>${n} conta(s) marcada(s)</b>${n?` · base ${n0(ba)} → novo ${n0(nv)}`:''}${over?` · <span class="neg">${over} já têm valor e serão substituídas</span>`:''}`}
+INP.fbpct=()=>fbRefresh();
+INP.fbrow=el=>{if(el.value.trim())el.closest('tr').querySelector('.fb-it').checked=true;fbRefresh()};
+CHG.fbck=()=>fbRefresh();
+INP.fbq=el=>{const q=bfNorm(el.value);document.querySelectorAll('.fb-row').forEach(tr=>{tr.style.display=!q||tr.dataset.q.includes(q)?'':'none'})};
+ACT.fbsel=el=>{const v=el.dataset.v;document.querySelectorAll('.fb-row').forEach(tr=>{const ck=tr.querySelector('.fb-it');if(v==='none')ck.checked=false;else if(tr.style.display!=='none'&&(v==='all'||!+tr.dataset.cur))ck.checked=true});fbRefresh()};
+ACT.frombase=el=>{const cc=el.dataset.cc,cy=SES.orc,C=cyc(cy);const {rows,fx}=fbRows(cc,cy);
+  if(!rows.length){toast(`Nenhuma conta com base ${C.refYear} disponível para este centro de custo${fx?' (as que têm base são calculadas por fórmula)':''}.`,'err');return}
+  modal(`Atualizar ${C.year} pela base ${C.refYear} — ${h(cc)}`,`<p>Marque uma ou mais contas e informe o percentual de correção. Cada mês de ${C.year} recebe o valor do mesmo mês de ${C.refYear} corrigido.</p>
+   <div class="form"><label class="fld">Correção para as contas marcadas (%)<input id="fb-pct" class="inp" data-inp="fbpct" inputmode="decimal" autocomplete="off" placeholder="Ex.: 5 ou -3,5"></label>
+   <label class="fld">Buscar conta<input id="fb-q" class="inp" data-inp="fbq" autocomplete="off" placeholder="Código ou nome"></label></div>
+   <div class="bar" style="margin:8px 0"><button class="btn sm" data-act="fbsel" data-v="all">Marcar todas da lista</button><button class="btn sm" data-act="fbsel" data-v="empty">Marcar só as sem valor em ${C.year}</button><button class="btn sm" data-act="fbsel" data-v="none">Desmarcar</button></div>
+   <div class="tw" style="max-height:38vh;overflow:auto"><table class="t"><thead><tr><th></th><th>Conta</th><th class="num">Base ${C.refYear}</th><th class="num">${C.year} atual</th><th class="num">Correção %</th><th class="num">${C.year} novo</th></tr></thead><tbody>
+   ${rows.map(r=>`<tr class="fb-row" data-cc="${h(cc)}" data-code="${r.c}" data-cur="${Math.abs(r.cur)>0.004?1:0}" data-q="${h(bfNorm(r.c+' '+accName(r.c)))}"><td><input type="checkbox" class="fb-it" id="fb-${r.c}" data-chg="fbck"></td><td style="white-space:normal"><label for="fb-${r.c}"><span class="code">${r.c}</span>${h(accName(r.c))}</label></td><td class="num">${n0(sum(r.bm))}</td><td class="num">${Math.abs(r.cur)>0.004?n0(r.cur):'—'}</td><td class="num"><input class="inp fb-p" data-inp="fbrow" inputmode="decimal" autocomplete="off" style="width:80px;text-align:right" placeholder="%" aria-label="Correção da conta ${r.c}"></td><td class="num fb-new">—</td></tr>`).join('')}
+   </tbody></table></div><p id="fb-n" style="margin:8px 0 0"></p>
+   <p class="muted" style="font-size:12px">Para usar um percentual diferente em uma conta, preencha a coluna <b>Correção %</b> dela; em branco, vale o percentual de cima. Use negativo para redução e 0 para repetir ${C.refYear}. Contas não marcadas e memórias de cálculo não mudam.${fx?` ${fx} conta(s) calculada(s) por fórmula não aparecem.`:''}</p>`,
+   [{label:'Cancelar'},{label:`Atualizar ${C.year}`,cls:'pri',fn:()=>{const g=fbPct(document.getElementById('fb-pct').value);const sel=[];
+     for(const tr of document.querySelectorAll('.fb-row')){if(!tr.querySelector('.fb-it').checked)continue;const own=fbPct(tr.querySelector('.fb-p').value);const p=own!=null?own:g;
+       if(p==null||isNaN(p)){toast(`${p==null?'Informe o percentual':'Percentual inválido'} da conta ${tr.dataset.code}.`,'err');return false}
+       if(p<-100){toast(`A redução da conta ${tr.dataset.code} não pode passar de 100%.`,'err');return false}sel.push({c:tr.dataset.code,p})}
+     if(!sel.length){toast('Marque ao menos uma conta.','err');return false}
+     const b=bud(cc,cy);const ok=sel.filter(x=>canEditLine(me(),cc,x.c));
+     if(!ok.length){toast('Estas contas não estão mais liberadas para edição.','err');return false}
+     ok.forEach(x=>{const L=lineOf(b,x.c);L.m=fbCalc(baseOf(cy,cc,x.c),x.p);if(L.review&&!L.review.archived)L.review.adjusted=true});
+     markEditCodes(cc,ok.map(x=>x.c));
+     const det=a=>a.slice(0,30).map(x=>`${x.c}: ${NF2.format(x.p)}%`).join(' · ')+(a.length>30?` · e mais ${a.length-30}`:'');const ttl=`Atualizou ${C.year} pela base ${C.refYear}`;
+     if(sensitiveMode())[...new Set(ok.map(x=>sensitiveOwnerFor(cc,x.c)))].forEach(o=>{const a=ok.filter(x=>sensitiveOwnerFor(cc,x.c)===o);logP(spk(pkKey(o,cc)),`${ttl} no CC ${cc} (${a.length} conta(s))`,det(a))});
+     else logT(b,`${ttl} (${ok.length} conta(s))`,det(ok));
+     save();toast(`${ok.length} conta(s) atualizada(s) pela base ${C.refYear}.`,'ok');rerender()}}],true);fbRefresh()};
 ACT.newver=el=>{const cc=el.dataset.cc;modal('Criar nova versão',`<p>A versão aprovada v${bud(cc).version} continua preservada. A nova versão volta para <b>Em elaboração</b> e percorre o fluxo de aprovação novamente.</p><label class="fld">Motivo da nova versão<textarea id="nv-r" placeholder="Ex.: revisão do volume de vendas após o S&OP de outubro"></textarea></label>`,
   [{label:'Cancelar'},{label:'Criar nova versão',cls:'pri',fn:()=>{const r=document.getElementById('nv-r').value.trim();if(!r){toast('Informe o motivo.','err');return false}const b=bud(cc);openNewVersion(SES.orc,b,r);b.status='EM_ELABORACAO';save();toast('Versão v'+b.version+' criada.','ok');rerender()}}])};
 ACT.xfill=el=>{const cc=el.dataset.cc;const cy=SES.orc;const C=cyc(cy);const ev=evalBudget(cy,cc);
