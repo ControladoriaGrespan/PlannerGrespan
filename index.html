@@ -2190,6 +2190,8 @@ function accSearchMatcher(q){const t=bfNorm(q||'');if(!t)return null;
   return code=>hit(code)||codeAncestors(code).some(hit)}
 function accSearchBox(k){const v=ui(k,'');return `<span class="row" style="gap:4px;align-items:center"><input id="q-${k}" class="inp" data-inp="searchq" data-k="${k}" value="${h(v)}" placeholder="Buscar conta: nome ou código" style="min-width:250px" aria-label="Buscar conta por nome ou código">${v?`<button class="btn sm" data-act="clrq" data-k="${k}" title="Limpar busca">×</button>`:''}</span>`}
 INP.searchq=el=>{setUi(el.dataset.k,el.value);clearTimeout(window._sqT);const id=el.id;window._sqT=setTimeout(()=>{rerender();const n=document.getElementById(id);if(n){n.focus();const L=n.value.length;n.setSelectionRange(L,L)}},300)};
+// v68: campos de filtro por texto — redesenha após uma pausa na digitação e devolve o foco e o cursor ao campo
+function rerenderTyping(el){const k=el.dataset.inp;clearTimeout(window._rtT);window._rtT=setTimeout(()=>{const cur=document.querySelector(`input[data-inp="${k}"]`);if(!cur)return;const had=document.activeElement===cur,s=cur.selectionStart,e=cur.selectionEnd;rerender();if(!had)return;const n=document.querySelector(`input[data-inp="${k}"]`);if(n){n.focus({preventScroll:true});n.setSelectionRange(s,e)}},300)}
 ACT.clrq=el=>{setUi(el.dataset.k,'');rerender()};
 // v67: valores da DRE por centro de custo (para o último nível do drilldown)
 function dreByCC(src,ccs,cy=SES.orc){const out={};ccs.forEach(cc=>{const v=dreSource(src,[cc],cy);Object.entries(v).forEach(([code,arr])=>{if(!IDX.acc[code])return;const sg=dreSign(code);(out[code]=out[code]||{})[cc]=(arr||Z12()).map(x=>(+x||0)*sg)})});return out}
@@ -2443,7 +2445,7 @@ V.config={title:'Configurações',sub:()=>'Administração — Controladoria',re
   const tab=ui('cfgTab','plano');if(SES.params&&SES.params.tab){setUi('cfgTab',SES.params.tab);SES.params.tab=null}
   let html=`<div class="tabs"><button class="${tab==='plano'?'on':''}" data-act="setui" data-k="cfgTab" data-v="plano">Plano de contas</button><button class="${tab==='ccs'?'on':''}" data-act="setui" data-k="cfgTab" data-v="ccs">Centros de custo</button><button class="${tab==='usuarios'?'on':''}" data-act="setui" data-k="cfgTab" data-v="usuarios">Usuários e permissões</button><button class="${tab==='matriz'?'on':''}" data-act="setui" data-k="cfgTab" data-v="matriz">Matriz de liberação</button><button class="${tab==='sensresp'?'on':''}" data-act="setui" data-k="cfgTab" data-v="sensresp">Responsáveis sensíveis</button><button class="${tab==='limites'?'on':''}" data-act="setui" data-k="cfgTab" data-v="limites">Limites e parâmetros</button><button class="${tab==='prazos'?'on':''}" data-act="setui" data-k="cfgTab" data-v="prazos">Prazos médios</button><button class="${tab==='formulas'?'on':''}" data-act="setui" data-k="cfgTab" data-v="formulas">Fórmulas orçamentárias</button><button class="${tab==='cal'?'on':''}" data-act="setui" data-k="cfgTab" data-v="cal">Calendário</button></div>`;
   if(tab==='plano'){
-    const exp=ui('pcExp',{}), pf=ui('pcFilter',{q:''}), q=String(pf.q||'').trim().toLowerCase();
+    const exp=ui('pcExp',{}), pf=ui('pcFilter',{q:''}), q=bfNorm(pf.q);
     const accMap=new Map(S.accounts.map(a=>[a.code,a]));
     const inferredParent=a=>{
       // A hierarquia visual é determinada pelo código da conta.
@@ -2461,7 +2463,7 @@ V.config={title:'Configurações',sub:()=>'Administração — Controladoria',re
     const parentOf=new Map(),byParent={};
     S.accounts.forEach(a=>{const p=inferredParent(a);parentOf.set(a.code,p);const k=p||'__ROOT__';(byParent[k]=byParent[k]||[]).push(a)});
     Object.values(byParent).forEach(v=>v.sort((a,b)=>cmpCode(a.code,b.code)));
-    const direct=new Set(q?S.accounts.filter(a=>String(a.code||'').toLowerCase().includes(q)||String(a.name||'').toLowerCase().includes(q)).map(a=>a.code):S.accounts.map(a=>a.code));
+    const direct=new Set(q?S.accounts.filter(a=>String(a.code||'').toLowerCase().includes(q)||bfNorm(a.name).includes(q)).map(a=>a.code):S.accounts.map(a=>a.code));
     const visible=new Set(direct);
     if(q){for(const code of [...direct]){let p=parentOf.get(code),guard=0;while(p&&guard++<20){visible.add(p);p=parentOf.get(p)}}}
     const rows=[],seen=new Set();
@@ -2531,10 +2533,10 @@ V.config={title:'Configurações',sub:()=>'Administração — Controladoria',re
       sens.forEach(a=>{
         if(!matrixEnabled(target.id,a.code,SES.orc))return;
         const owner=sensitiveOwnerFor(target.id,a.code,SES.orc)||'';
-        const q=String(sf.q||'').trim().toLowerCase();
+        const q=bfNorm(sf.q);
         if(sf.cc&&target.id!==sf.cc)return;
         if(sf.owner&&owner!==sf.owner)return;
-        if(q&&!(`${a.code} ${a.name}`.toLowerCase().includes(q)))return;
+        if(q&&!bfNorm(`${a.code} ${a.name}`).includes(q))return;
         pairs.push({target,a,owner});
       });
     });
@@ -2740,7 +2742,7 @@ const k=SES.orc+'|'+cc.id,cur=(S.matrixDisabledByCycle[k]||[]);
 if(el.checked)S.matrixDisabledByCycle[k]=cur.filter(c=>c!==a.code);else S.matrixDisabledByCycle[k]=[...new Set([...cur,a.code])];
 toast(el.checked?'Conta ativada para '+cc.name+'.':'Conta inativada para '+cc.name+'.','ok');rerenderMatrixKeepPosition(matrixPos)}catch(e){el.checked=!el.checked;toast('Erro ao atualizar matriz: '+e.message,'err')}};
 INP.sensRespCC=el=>{const f={...ui('sensRespFilter',{cc:'',q:'',owner:''}),cc:el.value};setUi('sensRespFilter',f);rerender()};
-INP.sensRespQ=el=>{const f={...ui('sensRespFilter',{cc:'',q:'',owner:''}),q:el.value};setUi('sensRespFilter',f);rerender()};
+INP.sensRespQ=el=>{const f={...ui('sensRespFilter',{cc:'',q:'',owner:''}),q:el.value};setUi('sensRespFilter',f);rerenderTyping(el)};
 INP.sensRespOwnerFilter=el=>{const f={...ui('sensRespFilter',{cc:'',q:'',owner:''}),owner:el.value};setUi('sensRespFilter',f);rerender()};
 ACT.sensRespClear=()=>{setUi('sensRespFilter',{cc:'',q:'',owner:''});rerender()};
 ACT.sensRespBulk=async el=>{
@@ -2752,10 +2754,10 @@ ACT.sensRespBulk=async el=>{
     sens.forEach(a=>{
       if(!matrixEnabled(target.id,a.code,SES.orc))return;
       const current=sensitiveOwnerFor(target.id,a.code,SES.orc)||'';
-      const q=String(sf.q||'').trim().toLowerCase();
+      const q=bfNorm(sf.q);
       if(sf.cc&&target.id!==sf.cc)return;
       if(sf.owner&&current!==sf.owner)return;
-      if(q&&!(`${a.code} ${a.name}`.toLowerCase().includes(q)))return;
+      if(q&&!bfNorm(`${a.code} ${a.name}`).includes(q))return;
       targets.push({targetCC:target.id,accountCode:a.code});
     });
   });
@@ -2801,7 +2803,7 @@ INP.sensOwner=async el=>{
 };
 INP.matrixFilterCC=el=>{const f=Object.assign({},ui('matrixFilters',{cc:'',type:'',code:''}),{cc:el.value});setUi('matrixFilters',f);rerender()};
 INP.matrixFilterType=el=>{const f=Object.assign({},ui('matrixFilters',{type:'',code:''}),{type:el.value});setUi('matrixFilters',f);rerender()};
-INP.matrixFilterCode=el=>{const f=Object.assign({},ui('matrixFilters',{type:'',code:''}),{code:el.value});setUi('matrixFilters',f);rerender()};
+INP.matrixFilterCode=el=>{const f=Object.assign({},ui('matrixFilters',{type:'',code:''}),{code:el.value});setUi('matrixFilters',f);rerenderTyping(el)};
 ACT.matrixClearFilters=()=>{setUi('matrixFilters',{type:'',code:''});rerender()};
 ACT.sensitiveBulk=async el=>{const mark=el.dataset.value==='1',mf=ui('matrixFilters',{type:'',code:''}),norm=v=>String(v||'').trim().toLowerCase();const leaves=S.accounts.filter(a=>a.level===5&&a.active&&a.dbid&&(!mf.type||norm(a.nature)===norm(mf.type))&&(!mf.code||String(a.code||'').toLowerCase().includes(String(mf.code).toLowerCase())));if(!leaves.length)return toast('Não há contas filtradas para atualizar.','err');if(!confirm(`${mark?'Marcar':'Desmarcar'} ${leaves.length} conta(s) filtrada(s) como sensível?`))return;el.disabled=true;try{if(mark){const rows=leaves.map(a=>({account_id:a.dbid,sensitive:true,updated_at:new Date().toISOString()}));for(let i=0;i<rows.length;i+=500){const r=await sb.from('sensitive_accounts').upsert(rows.slice(i,i+500),{onConflict:'account_id'});if(r.error)throw r.error}}else{const ids=leaves.map(a=>a.dbid);for(let i=0;i<ids.length;i+=500){const r=await sb.from('sensitive_accounts').delete().in('account_id',ids.slice(i,i+500));if(r.error)throw r.error}}const codes=leaves.map(a=>a.code),ids=leaves.map(a=>a.dbid);
 if(mark){S.sensitiveAccounts=[...new Set([...(S.sensitiveAccounts||[]),...codes])];S.sensitiveAccountIds=[...new Set([...(S.sensitiveAccountIds||[]),...ids])]}
@@ -2841,7 +2843,7 @@ ACT.matrixParentSensitive=async el=>{
  try{if(mark){const rows=candidates.map(a=>({account_id:a.dbid,sensitive:true,updated_at:new Date().toISOString()}));for(let i=0;i<rows.length;i+=500){const r=await sb.from('sensitive_accounts').upsert(rows.slice(i,i+500),{onConflict:'account_id'});if(r.error)throw r.error}}else{const ids=candidates.map(a=>a.dbid);for(let i=0;i<ids.length;i+=500){const r=await sb.from('sensitive_accounts').delete().in('account_id',ids.slice(i,i+500));if(r.error)throw r.error}}await loadOperationalData();toast(`${candidates.length} conta(s) filha(s) atualizada(s).`,'ok');rerenderMatrixKeepPosition(matrixPos)}catch(e){toast('Erro ao atualizar sensibilidade: '+e.message,'err')}finally{el.disabled=false}
 };
 ACT.pcTog=el=>{const e=Object.assign({},ui('pcExp',{}));e[el.dataset.code]=!e[el.dataset.code];setUi('pcExp',e);rerender()};
-INP.pcFilter=el=>{setUi('pcFilter',{q:el.value});rerender()};
+INP.pcFilter=el=>{setUi('pcFilter',{q:el.value});rerenderTyping(el)};
 function accountNatureList(){return [...new Set(S.accounts.map(a=>a.nature).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'))}
 async function fetchAccountNatures(){const r=await sb.from('account_natures').select('id,name,active').order('name');if(r.error)return accountNatureList().map(name=>({id:null,name,active:true}));return (r.data||[]).filter(x=>x.active!==false)}
 function accForm(a={},natureRows=[]){const parents=S.accounts.filter(x=>x.code!==a.code&&x.level<5&&x.active);const nats=(natureRows&&natureRows.length?natureRows.map(x=>x.name):accountNatureList());return `<div class="form"><label class="fld">Código<input id="na-code" value="${h(a.code||'')}"></label><label class="fld">Nome<input id="na-name" value="${h(a.name||'')}"></label><label class="fld">Nível<select id="na-level">${[1,2,3,4,5].map(n=>`<option value="${n}" ${Number(a.level||5)===n?'selected':''}>${n}</option>`).join('')}</select></label><label class="fld">Conta pai<select id="na-parent"><option value="">Sem conta pai</option>${parents.map(x=>`<option value="${x.dbid}" ${a.parent&&x.code===a.parent?'selected':''}>${h(x.code)} — ${h(x.name)}</option>`).join('')}</select></label><label class="fld">Grupo<input id="na-group" value="${h(a.group||'')}"></label><label class="fld">Natureza<div class="row" style="gap:6px"><select id="na-nature" style="flex:1"><option value="">Não definida</option>${nats.map(x=>`<option value="${h(x)}" ${a.nature===x?'selected':''}>${h(x)}</option>`).join('')}</select><button type="button" class="btn sm" data-act="quickAddNature">Nova</button></div></label><label class="fld full"><input id="na-active" type="checkbox" ${a.active!==false?'checked':''}> Conta ativa</label></div>`}
