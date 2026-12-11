@@ -147,6 +147,7 @@ table.g tr.syn td{background:var(--surface-2);font-weight:600}
 table.g tr.syn.l1 td{background:var(--accent-soft)}
 table.g tr.syn td.num{padding-right:10px}
 table.g tr.rev td.acc{box-shadow:inset 3px 0 0 var(--rev)}
+table.g tr.ccrow td{background:#fafbfd;font-size:12px}table.g td.memotxt{max-width:320px;overflow:hidden;text-overflow:ellipsis;font-family:var(--f-ui);font-size:12px}
 table.g tr.revnote td{background:var(--rev-bg);height:auto;padding:5px 10px;white-space:normal;font-family:var(--f-ui);font-size:12px;color:var(--text)}
 table.g tr.flash td{animation:flash 1.6s ease-out}
 @keyframes flash{0%{background:var(--y-bg)}100%{}}
@@ -1432,7 +1433,10 @@ function varCell(e){return e.isNew?'<span class="pill" title="Conta sem base no 
 function lastSend(b){return [...b.timeline].reverse().find(t=>t.kind==='send')}
 
 V['orc-fill']={title:'Orçamento — preenchimento',sub:()=>cyc(SES.orc).name+' · valores em R$',render(){
-  const u=me();const cc=curCC();if(!cc)return '<div class="empty">Nenhum centro de custo disponível para o seu usuário.</div>';
+  const u=me();
+  // v69: "Todos" = visão consolidada somente leitura (conta → centros de custo), para validar o orçamento de todos os CCs juntos
+  if(!sensitiveMode()&&visibleCCs().length>1&&!(SES.params&&SES.params.cc)&&ui('cc')==='__all')return fillAllHtml(SES.orc);
+  const cc=curCC();if(!cc)return '<div class="empty">Nenhum centro de custo disponível para o seu usuário.</div>';
   const smode=sensitiveMode();
   const cy=SES.orc;if(!smode&&u.ccs.includes(cc)){touchAccess(cc);const b0=bud(cc,cy);if(b0.status==='NAO_ACESSADO'){b0.status='EM_ELABORACAO';logT(b0,'Primeiro acesso — iniciou a elaboração');save()}}const C=cyc(cy);const ev=evalBudget(cy,cc);const b=ev.b;
   // v66: no modo Contas sensíveis quem manda é o status do(s) pacote(s) do(s) responsável(is)
@@ -1450,7 +1454,7 @@ V['orc-fill']={title:'Orçamento — preenchimento',sub:()=>cyc(SES.orc).name+' 
   const revBox=(smode?revs.length:(b.status==='EM_AJUSTE'&&revs.length))?`<div class="note" style="background:var(--rev-bg)"><b>${revs.length} linha(s) devolvida(s) para ajuste.</b> Somente estas linhas precisam de revisão: ${revs.map(c=>`<button class="lnk" data-act="focusrow" data-code="${c}">${c} ${h(accName(c))}</button>`).join(' · ')}</div>`:'';
   const dl=daysUntil(P(cy).calendar.due);
   return `
-  <div class="bar">${ccSelect('cc',cc)}<span id="st-tag">${smode?pkgTags(owners,cy):stTag(b.status)}</span>${smode?'':`<span class="pill">v${b.version}</span>`}
+  <div class="bar">${smode||visibleCCs().length<2?ccSelect('cc',cc):ccSelect('cc',cc,{all:true,allLabel:'Todos'})}<span id="st-tag">${smode?pkgTags(owners,cy):stTag(b.status)}</span>${smode?'':`<span class="pill">v${b.version}</span>`}
    <span class="muted" id="lastedit">${b.lastEdit?`Última alteração: ${h(uname(b.lastEdit.user))} em ${fmtDT(b.lastEdit.at)}`:'Sem alterações'}</span><span class="sp"></span>
    ${editable?`<button class="btn" data-act="frombase" data-cc="${cc}">Atualizar pela base ${C.refYear}</button><button class="btn" data-act="savedraft" data-cc="${cc}">Salvar rascunho</button>`:''}
    ${editable&&!sensitiveMode()?btnGo('orc-send','Enviar para aprovação',{cc},'pri'):''}
@@ -1534,6 +1538,84 @@ function gridHtml(cy,cc,ev,editable,o){
   if(!rows){const q=budgetEligibility(cy,cc);rows=`<tr><td colspan="18" class="empty">${o.only?'Nenhuma linha fora do limite. ':`Nenhuma conta disponível para este centro de custo. <span class="faint">Diagnóstico: ${q.active.length} analíticas ativas · ${q.released.length} liberadas na matriz · ${q.normal.length} normais · ${q.sensitive.length} sensíveis${q.sens?` · ${(q.assigned||[]).length} atribuídas ao seu responsável`:''}.</span> `}${o.only?'<button class="lnk" data-act="setui" data-k="fillOnly" data-v="false">Mostrar todas</button>':''}</td></tr>`;}
   return `<table class="g"><thead><tr><th class="acc">Conta contábil</th><th class="num" title="Fechamento Estimado ${C.refYear}: realizado dos meses fechados + projeção">Total ${C.refYear}<br><span style="font-weight:400">Fech. Est.</span></th>${MONTHS.map(m=>`<th class="num">${m}/${String(C.year).slice(2)}</th>`).join('')}<th class="num">Total ${C.year}</th><th class="num">Var. %</th><th>Farol</th><th>Memória de cálculo</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
+// v69: Preenchimento → "Todos": soma de todos os CCs visíveis por conta; a conta analítica abre nos centros de custo (como na DRE).
+// As linhas de CC são editáveis (mesmas regras do grid de cada CC: status editável, CC permitido, conta liberada, sem fórmula).
+function fillAllData(cy,nf){const ccs=visibleCCs().map(c=>c.id);const only=ui('fillOnly',false),hideZ=ui('fillHideZero',false),qMatch=accSearchMatcher(ui('fillQ',''));
+  const per={},st={};
+  ccs.forEach(cc=>{const ev=evalBudget(cy,cc);st[cc]=ev.b.status;ev.codes.forEach(c=>{if(isSensitiveAccount(c))return;const e=ev.lines[c];if(e.none&&!e.memo&&!FA_KEEP.has(cc+'|'+c))return;
+    (per[c]=per[c]||[]).push({cc,e,m:((ev.b.lines[c]&&ev.b.lines[c].m)||Z12()).slice(),bm:(baseOf(cy,cc,c)||Z12()).slice()})})});
+  const leafOk=c=>{if(nf)return true;const L=per[c];if(qMatch&&!qMatch(c))return false;if(only&&!L.some(x=>['y','r','k'].includes(x.e.color)))return false;if(hideZ&&!L.some(x=>Math.abs(x.e.bu)>0.004))return false;return true};
+  const leaves=Object.keys(per).filter(c=>IDX.acc[c]&&leafOk(c));
+  const tot={},tb={},cnt={};leaves.forEach(c=>{const m=Z12(),bm=Z12();const k={g:0,y:0,r:0,k:0,n:0};per[c].forEach(x=>{addArr(m,x.m);addArr(bm,x.bm);k[x.e.color]++});tot[c]=m;tb[c]=bm;cnt[c]=k;
+    codeAncestors(c).forEach(a=>{tot[a]=tot[a]||Z12();tb[a]=tb[a]||Z12();addArr(tot[a],m);addArr(tb[a],bm);const ka=cnt[a]=cnt[a]||{g:0,y:0,r:0,k:0,n:0};Object.keys(k).forEach(z=>ka[z]+=k[z])})});
+  return{ccs,per,st,tot,tb,cnt}}
+function fillAllEditable(cc,c,cy=SES.orc){const a=IDX.acc[c];return !sensitiveMode()&&EDITABLE.includes(bud(cc,cy).status)&&canEditCC(me(),cc)&&canEditLine(me(),cc,c,cy)&&!!a&&a.active&&matrixEnabled(cc,c,cy)&&!activeBudgetFormula(c,cy)}
+const faId=(cc,c)=>String(cc).replace(/[^\w.-]/g,'_')+'~'+c;
+const faVar=(bt,at)=>at?pct((bt-at)/Math.abs(at)):(bt?'<span class="pill">nova</span>':'—');
+function fillAllHtml(cy){const C=cyc(cy);
+  const only=ui('fillOnly',false),ref=ui('fillRef',false),hideZ=ui('fillHideZero',false),q=ui('fillQ',''),qMatch=accSearchMatcher(q),openAll=ui('fillAllCC',false),open=ui('fillAllOpen',{});
+  const {ccs,per,st,tot,tb,cnt}=fillAllData(cy);
+  const colKey=`tree48_${cy}___all_n`;const col=ui(colKey,{});const hiddenParent=code=>!qMatch&&codeAncestors(code).some(a=>col[a]);
+  let rows='',nEd=0;
+  S.accounts.forEach(a=>{const c=a.code;if(!tot[c]||hiddenParent(c))return;const m=tot[c],bt=sum(m),at=sum(tb[c]);const w=worstOf(cnt[c]);
+    if(a.level<5){rows+=`<tr class="syn l${a.level}" data-fasyn="${c}"><td class="acc ind${a.level}"><button class="tog" data-act="togall" data-code="${c}" aria-label="${col[c]?'Expandir hierarquia':'Recolher hierarquia'}">${col[c]?'▸':'▾'}</button><span class="code">${c}</span>${h(a.name)}</td>
+      <td class="num ref">${n0(at)}</td>${m.map((v,i)=>`<td class="num${negCls(v)}" id="fs-${c}-${i}">${n0(v)}</td>`).join('')}<td class="num${negCls(bt)}" id="ft-${c}">${n0(bt)}</td><td class="num" id="fv-${c}">${faVar(bt,at)}</td><td id="ff-${c}">${w==='n'?'':farolShort(w)} ${countsHtml(cnt[c])}</td><td></td></tr>`;return}
+    const L=per[c];const op=openAll?!open[c+'#x']:!!open[c];
+    rows+=`<tr data-fasyn="${c}"><td class="acc ind5" title="${h(a.name)}"><button class="tog" data-act="togallcc" data-code="${c}" aria-label="${op?'Recolher centros de custo':'Mostrar centros de custo'}">${op?'▾':'▸'}</button><span class="code">${c}</span>${h(a.name)} <span class="faint">(${L.length} CC)</span></td>
+      <td class="num ref">${n0(at)}</td>${m.map((v,i)=>`<td class="num${negCls(v)}" id="fs-${c}-${i}">${n0(v)}${ref?`<span class="ref2">${n0(tb[c][i])}</span>`:''}</td>`).join('')}<td class="num${negCls(bt)}" id="ft-${c}"><b>${n0(bt)}</b></td><td class="num" id="fv-${c}">${faVar(bt,at)}</td><td id="ff-${c}">${w==='n'?'':farolShort(w)} ${countsHtml(cnt[c])}</td><td></td></tr>`;
+    if(op)L.slice().sort((x,y)=>x.cc.localeCompare(y.cc)).forEach(x=>{const e=x.e,id=faId(x.cc,c),ed=fillAllEditable(x.cc,c,cy);if(ed)nEd++;const fx=!!activeBudgetFormula(c,cy);
+      const why=ed?'':(!EDITABLE.includes(st[x.cc])?`Travado: ${STATUS[st[x.cc]]||st[x.cc]}`:fx?'Conta calculada por fórmula':!matrixEnabled(x.cc,c,cy)?'Conta não liberada para este CC na Matriz':'Sem permissão de edição neste CC');
+      rows+=`<tr class="ccrow" data-farow="${h(x.cc)}|${c}" data-cc="${h(x.cc)}" data-code="${c}"><td class="acc ind6" title="${h(ccName(x.cc))}"><span class="muted">CC</span> ${link('orc-fill',`<b>${h(x.cc)}</b>`,{cc:x.cc,focus:c})} ${h(ccName(x.cc))}</td>
+      <td class="num ref">${n0(e.ba)}</td>${x.m.map((v,i)=>`<td class="num"><input class="cell${fx?' fxauto':''}" data-inp="cellall" data-cc="${h(x.cc)}" data-code="${c}" data-m="${i}" id="fc-${id}-${i}" value="${v?accountN2(c,v):''}" ${ed?'':`disabled title="${h(why)}"`} aria-label="${h(x.cc)} ${h(a.name)} ${MONTHS[i]}" inputmode="decimal">${ref?`<span class="ref2">${accountN2(c,x.bm[i])}</span>`:''}</td>`).join('')}
+      <td class="num" id="fct-${id}"><b>${n0(e.bu)}</b></td><td class="num" id="fcv-${id}">${varCell(e)}</td><td id="fcf-${id}" title="${h(limitTitle(e))}">${farolShort(e.color)}</td>
+      <td><input class="memo ${e.blocking?'req':''}" id="fcm-${id}" data-inp="memoall" data-cc="${h(x.cc)}" data-code="${c}" value="${h(e.memo||'')}" placeholder="${e.required?'Obrigatória — explique a variação':'Opcional'}" ${ed||(fx&&EDITABLE.includes(st[x.cc])&&canEditLine(me(),x.cc,c,cy))?'':`disabled title="${h(why)}"`} aria-label="Memória de cálculo ${h(x.cc)} ${h(a.name)}"> <span class="faint" style="font-size:11px">${h(STATUS[st[x.cc]]||'')}</span></td></tr>`})});
+  if(!rows)rows=`<tr><td colspan="18" class="empty">${q?`Nenhuma conta encontrada para "${h(q)}". <button class="lnk" data-act="clrq" data-k="fillQ">Limpar busca</button>`:only?'Nenhuma linha fora do limite.':'Nenhum valor orçado ou de base nos centros de custo.'}</td></tr>`;
+  const nSt={};ccs.forEach(cc=>{const k=STATUS[st[cc]]||st[cc];nSt[k]=(nSt[k]||0)+1});
+  return `<div class="bar">${ccSelect('cc','__all',{all:true,allLabel:'Todos'})}<span class="pill">${ccs.length} centros de custo</span><span class="muted">${Object.entries(nSt).map(([k,n])=>`${h(k)}: ${n}`).join(' · ')}</span><span class="sp"></span><button class="btn" data-act="faadd">Incluir CC em uma conta</button><button class="btn" data-act="fasave">Salvar rascunho</button><button class="btn" data-act="xfillall">Exportar XLSX</button></div>
+  <div class="note" style="margin-bottom:8px"><b>Todos os centros de custo.</b> Mostra todo o orçado ${C.year}, inclusive rascunhos, somado por conta. Clique em ▸ na conta analítica para ver os centros de custo. Os valores e a memória das linhas de CC podem ser editados aqui e são gravados no orçamento daquele CC. CCs enviados ou aprovados ficam travados, como no grid de cada CC. O código do CC abre o preenchimento dele. Contas sensíveis não entram nesta visão.</div>
+  <div class="bar">
+   <label class="chk"><input type="checkbox" data-chg="setui" data-k="fillAllCC" ${openAll?'checked':''}> Abrir os centros de custo em todas as contas</label>
+   <label class="chk"><input type="checkbox" data-chg="setui" data-k="fillOnly" ${only?'checked':''}> Mostrar só as linhas fora do limite</label>
+   <label class="chk"><input type="checkbox" data-chg="setui" data-k="fillRef" ${ref?'checked':''}> Mostrar ${C.refYear} mês a mês</label>
+   <label class="chk"><input type="checkbox" data-chg="setui" data-k="fillHideZero" ${hideZ?'checked':''}> Ocultar linhas sem valor ${C.year}</label>
+   ${accSearchBox('fillQ')}</div>
+  ${legendVar()}
+  <div class="gridwrap" style="margin-top:10px"><table class="g"><thead><tr><th class="acc">Conta contábil / Centro de custo</th><th class="num">Total ${C.refYear}<br><span style="font-weight:400">Fech. Est.</span></th>${MONTHS.map(m=>`<th class="num">${m}/${String(C.year).slice(2)}</th>`).join('')}<th class="num">Total ${C.year}</th><th class="num">Var. %</th><th>Farol</th><th>Memória de cálculo · status</th></tr></thead><tbody>${rows}</tbody></table></div>
+  <p class="muted" style="font-size:12px;margin-top:8px">Digite valores em reais (aceita 1.234,56). Enter desce para a linha seguinte; colar um bloco copiado do Excel preenche a partir da célula selecionada, nas linhas de CC abertas. As alterações são gravadas automaticamente no Supabase.</p>`}
+// Atualiza totais, farol e memória sem redesenhar a tela (mantém o foco na célula)
+function refreshFillAll(){const cy=SES.orc;const keep=new Set([...document.querySelectorAll('tr[data-farow]')].map(t=>t.dataset.farow));keep.forEach(k=>FA_KEEP.add(k));
+  const set=(id,html,neg)=>{const el=document.getElementById(id);if(el){el.innerHTML=html;if(neg!==undefined)el.classList.toggle('neg',neg<0)}};
+  // agregados: recalcula com todas as linhas de cada conta visível (não só as abertas)
+  const {per,tot,tb,cnt}=fillAllData(cy,true);
+  document.querySelectorAll('tr[data-fasyn]').forEach(tr=>{const c=tr.dataset.fasyn;const m=tot[c]||Z12(),bt=sum(m),at=sum(tb[c]||Z12());const isLeaf=!!per[c]&&(IDX.acc[c]||{}).level===5;
+    m.forEach((v,i)=>{const el=document.getElementById(`fs-${c}-${i}`);if(el){const r=el.querySelector('.ref2');el.innerHTML=n0(v)+(r?r.outerHTML:'');el.classList.toggle('neg',v<0)}});
+    set('ft-'+c,isLeaf?`<b>${n0(bt)}</b>`:n0(bt),bt);set('fv-'+c,faVar(bt,at));const k=cnt[c]||{g:0,y:0,r:0,k:0,n:0};const w=worstOf(k);set('ff-'+c,(w==='n'?'':farolShort(w))+' '+countsHtml(k))});
+  keep.forEach(k=>{const i=k.indexOf('|'),cc=k.slice(0,i),c=k.slice(i+1);const e=evalLine(cy,cc,c);const id=faId(cc,c);
+    set('fct-'+id,`<b>${n0(e.bu)}</b>`);set('fcv-'+id,varCell(e));set('fcf-'+id,farolShort(e.color));const f=document.getElementById('fcf-'+id);if(f)f.title=limitTitle(e);
+    const mi=document.getElementById('fcm-'+id);if(mi){mi.classList.toggle('req',e.blocking);mi.placeholder=e.required?'Obrigatória — explique a variação':'Opcional'}})}
+INP.cellall=el=>{const cc=el.dataset.cc,c=el.dataset.code;if(!fillAllEditable(cc,c))return;const v=parseBR(el.value);if(isNaN(v)){el.style.borderColor='var(--r)';el.title='Valor inválido';return}el.style.borderColor='';el.title='';
+  const L=lineOf(bud(cc),c);L.m[+el.dataset.m]=signedAccountValue(c,v);if(L.review&&!L.review.archived)L.review.adjusted=true;markEditCodes(cc,[c]);refreshFillAll();save()};
+INP.memoall=el=>{const cc=el.dataset.cc,c=el.dataset.code;if(!EDITABLE.includes(bud(cc).status)||!canEditLine(me(),cc,c))return;const L=lineOf(bud(cc),c);L.memo=el.value;el.title=el.value;if(L.review&&!L.review.archived)L.review.adjusted=true;markEditCodes(cc,[c]);refreshFillAll();save()};
+ACT.fasave=async()=>{saveNow();const ok=await syncBudgets();if(ok)toast('Rascunho salvo no Supabase às '+fmtDT(new Date().toISOString()).slice(11)+'.','ok')};
+// Inclui um CC numa conta (quando o CC ainda não tem valor nem base nela): abre a linha vazia para digitar
+ACT.faadd=()=>{const cy=SES.orc;const ccs=visibleCCs().filter(c=>EDITABLE.includes(bud(c.id,cy).status)&&canEditCC(me(),c.id));
+  modal('Incluir centro de custo em uma conta',`<p>Escolha o centro de custo e a conta. A linha aparece aberta na visão Todos para você digitar os valores.</p><div class="form">
+   <label class="fld">Centro de custo<select id="fa-cc" class="inp">${ccs.map(c=>`<option value="${h(c.id)}">${h(c.id)} — ${h(c.name)}</option>`).join('')}</select></label>
+   <label class="fld">Conta (código)<input id="fa-acc" class="inp" list="fa-accs" autocomplete="off" placeholder="Ex.: 5.2.01.04.015"><datalist id="fa-accs">${S.accounts.filter(a=>a.level===5&&a.active&&!isSensitiveAccount(a.code)).map(a=>`<option value="${h(a.code)}">${h(a.name)}</option>`).join('')}</datalist></label></div>`,
+   [{label:'Cancelar'},{label:'Incluir',cls:'pri',fn:()=>{const cc=document.getElementById('fa-cc').value,c=(document.getElementById('fa-acc').value||'').trim().split(/\s/)[0];
+     if(!IDX.acc[c]||IDX.acc[c].level!==5){toast('Informe o código de uma conta analítica.','err');return false}
+     if(!fillAllEditable(cc,c,cy)){toast(`A conta ${c} não pode ser editada no CC ${cc} (não liberada na Matriz, fórmula, inativa ou CC travado).`,'err');return false}
+     const L=lineOf(bud(cc,cy),c);if(!L.memo&&!sum(L.m))L.memo='';markEditCodes(cc,[c]);save();
+     const o=Object.assign({},ui('fillAllOpen',{}));if(ui('fillAllCC',false))delete o[c+'#x'];else o[c]=true;setUi('fillAllOpen',o);
+     setUi('fillQ',c);setUi('fillHideZero',false);setUi('fillOnly',false);FA_KEEP.add(cc+'|'+c);rerender();setTimeout(()=>{const el=document.getElementById(`fc-${faId(cc,c)}-0`);if(el)el.focus()},50)}}])};
+const FA_KEEP=new Set();
+ACT.togall=el=>{const key=`tree48_${SES.orc}___all_n`;const col=Object.assign({},ui(key,{}));col[el.dataset.code]=!col[el.dataset.code];setUi(key,col);rerender()};
+ACT.togallcc=el=>{const o=Object.assign({},ui('fillAllOpen',{}));const k=ui('fillAllCC',false)?el.dataset.code+'#x':el.dataset.code;o[k]=!o[k];setUi('fillAllOpen',o);rerender()};
+ACT.xfillall=()=>{const cy=SES.orc,C=cyc(cy);const out=[];visibleCCs().forEach(c=>{const ev=evalBudget(cy,c.id);ev.codes.forEach(code=>{if(isSensitiveAccount(code))return;const e=ev.lines[code];if(e.none&&!e.memo)return;const m=(ev.b.lines[code]&&ev.b.lines[code].m)||Z12();
+    out.push([code,accName(code),c.id,c.name,STATUS[ev.b.status]||ev.b.status,e.ba,...m,e.bu,e.isNew?'nova':(e.pct==null?'':e.pct),{g:'Verde',y:'Amarelo',r:'Vermelho',k:'Crítico',n:''}[e.color],e.memo||''])})});
+  out.sort((a,b)=>cmpCode(a[0],b[0])||String(a[2]).localeCompare(b[2]));
+  const cols=[{h:'Conta',t:'s',w:16},{h:'Descrição',t:'s',w:40},{h:'CC',t:'s',w:8},{h:'Centro de custo',t:'s',w:28},{h:'Status',t:'s',w:18},{h:'Total '+C.refYear+' Fech. Est.',t:'cur',sum:0},...MONTHS.map(m=>({h:m+'/'+String(C.year).slice(2),t:'cur',sum:0})),{h:'Total '+C.year,t:'cur',sum:0},{h:'Var. %',t:'pct'},{h:'Farol',t:'s',w:10},{h:'Memória de cálculo',t:'s',w:50}];
+  writeBook([{name:'Contas x CC',ws:buildSheet({cols,rows:out,freeze:{r:1,c:4},total:'Total'})}],`orcamento_${C.year}_todos_ccs_${fileStamp()}.xlsx`)};
 function refreshGrid(cc){
   const cy=SES.orc;const ev=evalBudget(cy,cc);const {tb,ta}=gridSums(cy,cc,ev);const set=(id,html)=>{const el=document.getElementById(id);if(el)el.innerHTML=html};
   // Fórmulas são recalculadas dentro de evalBudget. Atualizamos também as células
@@ -1565,6 +1647,10 @@ document.addEventListener('focusin',e=>{if(e.target.matches('input.cell')&&!e.ta
 document.addEventListener('focusout',e=>{if(e.target.matches('input.cell')){const v=parseBR(e.target.value);if(!isNaN(v))e.target.value=v?accountN2(e.target.dataset.code,v):''}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('input.cell')){e.preventDefault();const all=[...document.querySelectorAll(`input.cell[data-m="${e.target.dataset.m}"]:not(:disabled)`)];const i=all.indexOf(e.target);if(all[i+(e.shiftKey?-1:1)])all[i+(e.shiftKey?-1:1)].focus()}});
 document.addEventListener('paste',e=>{const t=e.target;if(!t.matches||!t.matches('input.cell')||t.disabled)return;const txt=(e.clipboardData||window.clipboardData).getData('text');if(!/[\t\n]/.test(txt.trim()))return;e.preventDefault();
+  if(t.dataset.cc){// v69: visão Todos — cada linha colada vai para o CC daquela linha
+    const rowsEl=[...document.querySelectorAll('tr[data-farow]')].filter(r=>fillAllEditable(r.dataset.cc,r.dataset.code));const r0=rowsEl.findIndex(r=>r.dataset.farow===t.dataset.cc+'|'+t.dataset.code);const m0=+t.dataset.m;let n=0,bad=0;
+    txt.replace(/\r/g,'').split('\n').filter((l,i,a)=>l!==''||i<a.length-1).forEach((line,ri)=>{const tr=rowsEl[r0+ri];if(!tr)return;const cc=tr.dataset.cc,c=tr.dataset.code;const L=lineOf(bud(cc),c);line.split('\t').forEach((cell,ci)=>{const m=m0+ci;if(m>11)return;const v=parseBR(cell);if(isNaN(v)){bad++;return}L.m[m]=signedAccountValue(c,v);n++;const inp=document.getElementById(`fc-${faId(cc,c)}-${m}`);if(inp)inp.value=v?accountN2(c,v):''});if(L.review&&!L.review.archived)L.review.adjusted=true;markEditCodes(cc,[c])});
+    refreshFillAll();save();toast(`${n} célula(s) coladas${bad?`, ${bad} ignorada(s) por valor inválido`:''}.`);return}
   const cc=curCC();const b=bud(cc);const rowsEl=[...document.querySelectorAll('tr[data-row]')].filter(r=>r.querySelector('input.cell:not(:disabled)')&&canEditLine(me(),cc,r.dataset.row));const pasted=new Set();const r0=rowsEl.findIndex(r=>r.dataset.row===t.dataset.code);const m0=+t.dataset.m;let n=0,bad=0;
   txt.replace(/\r/g,'').split('\n').filter((l,i,a)=>l!==''||i<a.length-1).forEach((line,ri)=>{const tr=rowsEl[r0+ri];if(!tr)return;const L=lineOf(b,tr.dataset.row);pasted.add(tr.dataset.row);line.split('\t').forEach((cell,ci)=>{const m=m0+ci;if(m>11)return;const v=parseBR(cell);if(isNaN(v)){bad++;return}L.m[m]=signedAccountValue(tr.dataset.row,v);n++;const inp=document.getElementById(`c-${tr.dataset.row}-${m}`);if(inp)inp.value=v?accountN2(tr.dataset.row,v):''});if(L.review&&!L.review.archived)L.review.adjusted=true});
   markEditCodes(cc,[...pasted]);refreshGrid(cc);save();toast(`${n} célula(s) coladas${bad?`, ${bad} ignorada(s) por valor inválido`:''}.`)});
