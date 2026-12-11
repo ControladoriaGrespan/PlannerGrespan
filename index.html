@@ -666,7 +666,22 @@ function bfSources(f){
 }
 function bfDivisor(f){const d=Math.abs(Number(f&&f.divisor)||0);return d>0?d:1}
 function bfFactor(f){return Math.abs(Number(f&&f.percent)||0)/100/bfDivisor(f)}
-function bfValid(f){return !!(f&&f.destCode&&bfSources(f).length)}
+function bfValid(f){return !!(f&&f.destCode&&bfSources(f).length&&(!bfTotalRule(f)||f.destCC))}
+// v69: a base pode ser um TOTAL — conta sintética (níveis 1 a 4) ou resultado da DRE (=3.1.02 Receita líquida, =4 Lucro bruto, =5, =6, =7).
+// Fórmula com total usa o total da EMPRESA (todos os CCs, todo o orçado, inclusive rascunho), com o sinal da DRE,
+// e é lançada só no CC escolhido (destCC). Mês com total negativo (prejuízo) gera zero.
+const BF_DRE_TOT=[['=3.1.02','= RECEITA LÍQUIDA'],['=4','= LUCRO BRUTO'],['=5','= RESULTADO OPERACIONAL'],['=6','= RESULTADO ANTES DO IR/CSLL'],['=7','= RESULTADO LÍQUIDO DO EXERCÍCIO']];
+function bfIsTotal(code){code=String(code||'');return code.startsWith('=')||!!(IDX.acc[code]&&IDX.acc[code].level<5)}
+function bfTotalRule(f){return !!f&&(Array.isArray(f.sourceCodes)&&f.sourceCodes.length?f.sourceCodes:(f.sourceCode?[f.sourceCode]:[])).some(bfIsTotal)}
+function bfSrcLabel(code){if(!code)return 'Conta não vinculada';const d=BF_DRE_TOT.find(x=>x[0]===code);if(d)return d[1]+' (empresa toda)';const a=IDX.acc[code];return a?(a.level<5?`Total ${code} — ${a.name}`:`${code} — ${a.name}`):`${code} (conta não encontrada)`}
+function bfCompanyTree(cy){const skip=new Set(budgetFormulas(cy).filter(f=>f.active&&bfTotalRule(f)).map(f=>f.destCode));const vals={};
+  Object.values(S.budgets[cy]||{}).forEach(b=>Object.entries(b.lines||{}).forEach(([c,L])=>{if(skip.has(c)||!IDX.acc[c]||IDX.acc[c].level!==5)return;const sg=dreSign(c);const a=vals[c]=vals[c]||Z12();(L.m||Z12()).forEach((v,i)=>a[i]+=(+v||0)*sg)}));
+  return rollTree(vals)}
+function bfTotalOf(t,code){if(code==='=3.1.02'){const r=(t['3.1.01']||Z12()).slice();addArr(r,t['3.1.02']||Z12());return r}
+  if(code.startsWith('=')){const R=code.slice(1);const roots=(S.accounts||[]).filter(a=>a.level===1).map(a=>a.code).sort(cmpCode);const r=Z12();for(const x of roots){addArr(r,t[x]||Z12());if(x===R)break}return r}
+  // Total de custo/despesa (todas as analíticas abaixo são custo/despesa): usa o valor positivo, ex.: INSS = 20% do total da folha
+  const lv=leavesOf(code);const cost=lv.length&&lv.every(c=>!isDeductionAcc(c)&&isCostExpenseNature(accountNature(c)));
+  return (t[code]||Z12()).map(v=>cost?-v:v)}
 function activeBudgetFormulas(code,cy=SES.orc){
   return budgetFormulas(cy).filter(f=>f.active&&f.destCode===code&&bfValid(f));
 }
@@ -676,11 +691,15 @@ function activeBudgetFormula(code,cy=SES.orc){
 function formulaMonths(cy,cc,code,b,stack=new Set()){
   const rules=activeBudgetFormulas(code,cy);
   if(!rules.length)return ((b.lines[code]&&b.lines[code].m)||Z12()).slice();
+  // Fórmula com total da empresa: só a Controladoria (que vê todos os CCs) recalcula; os demais mantêm o valor gravado
+  if(rules.some(bfTotalRule)&&!isCtrl(me()))return ((b.lines[code]&&b.lines[code].m)||Z12()).slice();
   if(stack.has(code))return Z12();
   stack.add(code);
   const total=Z12();
+  let tree=null;
   rules.forEach(f=>{
     const k=bfFactor(f),base=Z12();
+    if(bfTotalRule(f)){if(cc!==f.destCC)return;tree=tree||bfCompanyTree(cy);bfSources(f).forEach(sc=>addArr(base,bfTotalOf(tree,sc)));base.forEach((v,i)=>{total[i]+=Math.max(0,v)*k});return}
     bfSources(f).forEach(sc=>{
       if(!IDX.acc[sc])return;
       formulaMonths(cy,cc,sc,b,new Set(stack)).forEach((v,i)=>{base[i]+=Math.abs(Number(v)||0)});
@@ -2754,7 +2773,7 @@ V.config={title:'Configurações',sub:()=>'Administração — Controladoria',re
       <div class="tw"><table class="t"><thead><tr><th>Ativa</th><th>Regra</th><th>Conta destino</th><th>Contas base (somadas)</th><th>%</th><th>÷</th><th>Origem</th><th></th></tr></thead><tbody>
       ${fs.map(f=>{const srcs=bfSources(f);return `<tr><td><input type="checkbox" data-inp="formulaToggle" data-id="${h(f.id)}" ${f.active?'checked':''} ${!bfValid(f)?'disabled':''}></td>
       <td><b>${h(f.label||'Fórmula')}</b>${f.note?`<div class="muted">${h(f.note)}</div>`:''}</td>
-      <td>${h(accTxt(f.destCode))}</td><td>${srcs.length?srcs.map(s=>`<div>${srcs.length>1?'+ ':''}${h(accTxt(s))}</div>`).join(''):h(accTxt(''))}</td><td class="num">${NF2.format(Number(f.percent||0))}%</td><td class="num">${bfDivisor(f)!==1?NF2.format(bfDivisor(f)):'—'}</td>
+      <td>${h(accTxt(f.destCode))}${bfTotalRule(f)?`<div class="muted">Lançada no CC <b>${h(f.destCC||'?')}</b> · total da empresa</div>`:''}</td><td>${srcs.length?srcs.map(s=>`<div>${srcs.length>1?'+ ':''}${h(bfSrcLabel(s))}</div>`).join(''):h(accTxt(''))}</td><td class="num">${NF2.format(Number(f.percent||0))}%</td><td class="num">${bfDivisor(f)!==1?NF2.format(bfDivisor(f)):'—'}</td>
       <td>${f.suggested?'<span class="pill">Sugerida</span>':'Controladoria'}</td>
       <td><button class="btn sm" data-act="editBudgetFormula" data-id="${h(f.id)}">Editar</button>${f.suggested?'':` <button class="btn sm" data-act="delBudgetFormula" data-id="${h(f.id)}">Excluir</button>`}</td></tr>`}).join('')}
       </tbody></table></div></div>`;
@@ -2780,19 +2799,23 @@ function budgetFormulaForm(f={}){
   const leaves=(S.accounts||[]).filter(a=>a.level===5&&a.active).sort((a,b)=>cmpCode(a.code,b.code));
   const opts=(sel)=>`<option value="">Selecione...</option>`+leaves.map(a=>`<option value="${h(a.code)}" ${sel===a.code?'selected':''}>${h(a.code)} — ${h(a.name)}</option>`).join('');
   const srcs=bfSources(f);if(!srcs.length)srcs.push('');
-  BF_OPTS=opts('');
+  const tots=(S.accounts||[]).filter(a=>a.level<5).sort((a,b)=>cmpCode(a.code,b.code));
+  const sopts=sel=>`<option value="">Selecione...</option><optgroup label="Totais da DRE (empresa toda)">${BF_DRE_TOT.map(([c,l])=>`<option value="${c}" ${sel===c?'selected':''}>${h(l)}</option>`).join('')}</optgroup><optgroup label="Totais por conta sintética (empresa toda)">${tots.map(a=>`<option value="${h(a.code)}" ${sel===a.code?'selected':''}>Total ${h(a.code)} — ${h(a.name)}</option>`).join('')}</optgroup><optgroup label="Contas analíticas">${leaves.map(a=>`<option value="${h(a.code)}" ${sel===a.code?'selected':''}>${h(a.code)} — ${h(a.name)}</option>`).join('')}</optgroup>`;
+  BF_OPTS=sopts('');
   const isNew=!f.id;
   return `<div class="form">
     <label class="fld" style="grid-column:1/-1">Nome da regra<input id="bf-label" class="inp" value="${h(f.label||'')}"></label>
     <label class="fld" style="grid-column:1/-1">Conta destino (calculada)<select id="bf-dest" class="inp">${opts(f.destCode)}</select></label>
     <div class="fld" style="grid-column:1/-1"><span>Contas base — os valores são <b>somados</b></span>
-      <div id="bf-sources">${srcs.map(s=>bfSourceRow(opts(s))).join('')}</div>
+      <div id="bf-sources">${srcs.map(s=>bfSourceRow(sopts(s))).join('')}</div>
       <div><button type="button" class="btn sm" data-act="bfAddSource">+ Adicionar conta base</button></div></div>
+    <label class="fld" style="grid-column:1/-1">Centro de custo onde lançar (obrigatório quando a base tem um total)<select id="bf-destcc" class="inp"><option value="">— Fórmula sem total: calcula em cada CC —</option>${S.ccs.filter(c=>c.active).map(c=>`<option value="${h(c.id)}" ${f.destCC===c.id?'selected':''}>${h(c.id)} — ${h(c.name)}</option>`).join('')}</select></label>
     <label class="fld">Percentual sobre a soma (%)<input id="bf-percent" class="inp" value="${NF2.format(Number(isNew?100:(f.percent||0)))}" inputmode="decimal"></label>
     <label class="fld">Dividir por<input id="bf-divisor" class="inp" value="${NF2.format(bfDivisor(f))}" inputmode="decimal" title="Use 12 para provisões mensais (1/12). Deixe 1 para não dividir."></label>
     <label class="fld" style="grid-column:1/-1">Observação<input id="bf-note" class="inp" value="${h(f.note||'')}"></label>
     <label class="fld"><span>Ativa</span><input id="bf-active" type="checkbox" ${f.active?'checked':''}></label>
-  </div><p class="muted"><b>Cálculo mensal:</b> (soma das contas base) × % ÷ divisor. Ex.: 13º = (Salários + Insalubridade + Periculosidade + Adicional Noturno) × 100% ÷ 12. A conta destino assume o sinal pela Natureza: Receita positiva; Custo/Despesa negativa. Se houver outras fórmulas ativas para a mesma conta destino, todas as parcelas serão somadas.</p>`;
+  </div><p class="muted"><b>Cálculo mensal:</b> (soma das contas base) × % ÷ divisor. Ex.: 13º = (Salários + Insalubridade + Periculosidade + Adicional Noturno) × 100% ÷ 12. A conta destino assume o sinal pela Natureza: Receita positiva; Custo/Despesa negativa. Se houver outras fórmulas ativas para a mesma conta destino, todas as parcelas serão somadas.</p>
+  <p class="muted"><b>Base com total</b> (ex.: CSLL = 15% do = RESULTADO ANTES DO IR/CSLL): usa o total da <b>empresa toda</b> (todos os CCs, todo o orçado, inclusive rascunho), com o sinal da DRE, e lança o valor só no centro de custo escolhido. Mês com total negativo (prejuízo) fica zerado. Contas calculadas por fórmulas com total não entram nos totais, para não haver cálculo circular. O valor é recalculado quando a Controladoria abre o orçamento.</p>`;
 }
 let BF_OPTS='';
 function bfSourceRow(optsHtml){return `<div class="row bf-src" style="gap:6px;margin:4px 0"><select class="inp bf-source" style="flex:1">${optsHtml}</select><button type="button" class="btn sm" data-act="bfDelSource" title="Remover esta conta">×</button></div>`}
@@ -2811,8 +2834,10 @@ async function saveBudgetFormula(id){
   if(!label||!dest||!sources.length||isNaN(pct)){toast('Preencha nome, conta destino, ao menos uma conta base e percentual.','err');return false}
   if(isNaN(div)||Math.abs(div)<0.000001){toast('Divisor inválido: use 1 para não dividir.','err');return false}
   if(sources.includes(dest)){toast('A conta destino não pode estar entre as contas base.','err');return false}
+  const destCC=(document.getElementById('bf-destcc')||{}).value||'';
+  if(sources.some(bfIsTotal)&&!destCC){toast('Base com total: escolha o centro de custo onde lançar.','err');return false}
 
-  const row={...(existing||{}),id:id||('bf-'+Date.now()),label,destCode:dest,sourceCodes:sources,sourceCode:sources[0],percent:Math.abs(pct),divisor:Math.abs(div),note,active,suggested:!!existing?.suggested};
+  const row={...(existing||{}),id:id||('bf-'+Date.now()),label,destCode:dest,sourceCodes:sources,sourceCode:sources[0],percent:Math.abs(pct),divisor:Math.abs(div),note,active,suggested:!!existing?.suggested,destCC:sources.some(bfIsTotal)?destCC:''};
   if(existing)Object.assign(existing,row);else fs.push(row);
   try{await upsertCycleParams({settings:{budgetFormulas:fs}});closeModal();toast('Fórmula salva.','ok');rerender();return true}catch(e){toast('Erro ao salvar fórmula: '+e.message,'err');return false}
 }
