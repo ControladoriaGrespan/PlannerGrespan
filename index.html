@@ -2367,19 +2367,22 @@ const DRE_PINNED=['3.1.01','3.1.02'];
 // AV = valor ÷ Receita Líquida da empresa na mesma fonte (todos os CCs, mesmo com um CC filtrado).
 // AH = (atual − ano anterior) ÷ |ano anterior|, só nos meses comparáveis: os que têm receita E custo/despesa na base
 // (na fonte Realizado, também já realizados). Sinal = efeito no resultado, como na Var. % do preenchimento.
+// AH mensal (ahP) = mês ÷ mês anterior da própria fonte (Fev × Jan, Mar × Fev…); janeiro não tem. Meses sem dados completos
+// (Realizado ainda não lançado; base sem receita ou sem custo/despesa) ficam sem cálculo.
 function dreAnalysis(src,ccs,cy=SES.orc){const all=S.ccs.filter(c=>c.active).map(c=>c.id);
-  const av=ui('dreAV',true),ah=ui('dreAH',true)&&src!=='base',mm=ui('dreAVM',false);
-  const rl=dreRows(dreSource(src,all,cy)).rl;const baseMap={};let byCCb={},cmp=[],part=[];
-  if(ah){dreRows(aggregate('base',ccs,cy)).rows.forEach(r=>baseMap[r.code]=r.v);byCCb=dreByCC('base',ccs,cy);
+  const av=ui('dreAV',true),ah=ui('dreAH',true)&&src!=='base',hm=ui('dreAHM',true);
+  const rl=dreRows(dreSource(src,all,cy)).rl;const baseMap={};let byCCb={},cmp=[],mOK=MONTHS.map((_,i)=>i);
+  if(src==='real')mOK=realMonths(cy).map(m=>m-1);
+  if(ah||src==='base'){dreRows(aggregate('base',ccs,cy)).rows.forEach(r=>baseMap[r.code]=r.v);byCCb=dreByCC('base',ccs,cy);
     const rev=Array(12).fill(false),cst=Array(12).fill(false);
     Object.entries(aggregate('base',all,cy)).forEach(([c,a])=>{const t=isRevenue(c)?rev:cst;a.forEach((v,i)=>{if(Math.abs(v)>0.004)t[i]=true})});
     const any=MONTHS.map((_,i)=>i).filter(i=>rev[i]||cst[i]),full=any.filter(i=>rev[i]&&cst[i]);
-    cmp=full.length?full:any;part=MONTHS.map((_,i)=>i).filter(i=>!cmp.includes(i));
+    cmp=full.length?full:any;if(src==='base')mOK=cmp;
     if(src==='real'){const rm=realMonths(cy);cmp=cmp.filter(i=>rm.includes(i+1))}}
   const contig=cmp.length&&cmp[cmp.length-1]-cmp[0]===cmp.length-1;
   const per=cmp.length===12||!cmp.length?'':(cmp.length===1?MONTHS[cmp[0]]:contig?`${MONTHS[cmp[0]]}–${MONTHS[cmp[cmp.length-1]]}`:cmp.map(i=>MONTHS[i]).join(', '));
   const at=v=>cmp.reduce((t,i)=>t+(+v[i]||0),0);const vert=(v,b)=>Math.abs(b)>0.004?v/b:null;const hor=(v,b)=>Math.abs(b)>0.004?(v-b)/Math.abs(b):null;
-  return{av,ah,mm,rl,baseMap,byCCb,cmp,part,per,hasRL:Math.abs(sum(rl))>0.004,at,vert,hor,
+  return{av,ah,hm,rl,baseMap,byCCb,cmp,mOK,per,ahP:(v,i)=>i>0&&mOK.includes(i)&&mOK.includes(i-1)?hor(+v[i]||0,+v[i-1]||0):null,hasRL:Math.abs(sum(rl))>0.004,at,vert,hor,
     avT:v=>vert(sum(v),sum(rl)),avM:(v,i)=>vert(+v[i]||0,rl[i]),bT:b=>at(b||Z12()),ahT:(v,b)=>hor(at(v),at(b||Z12())),ahM:(v,b,i)=>cmp.includes(i)?hor(+v[i]||0,+(b||Z12())[i]||0):null}}
 function pctAV(v){return v==null||!isFinite(v)?'—':pct(v).replace('+','')}
 function dreTreeRows(rows,byCC,hideZ,open,q,byCCb){const out=[];const nz0=v=>v.some(x=>Math.abs(x)>0.004);const nz=(v,b)=>nz0(v||[])||(!!b&&nz0(b));
@@ -2404,15 +2407,16 @@ V.dre={title:'DRE — Demonstração do Resultado',sub:()=>cyc(SES.orc).name+' �
     <label class="chk"><input type="checkbox" data-chg="setui" data-k="dreHideZero" ${hideZ?'checked':''}> Ocultar contas sem valor</label><span class="sp"></span><button class="btn" data-act="xdre">Exportar XLSX</button></div>
   <div class="bar"><span class="muted">Análises:</span>
     <label class="chk"><input type="checkbox" data-chg="setui" data-k="dreAV" ${A.av?'checked':''}> Vertical (AV) — % da Receita Líquida</label>
-    ${src==='base'?'':`<label class="chk"><input type="checkbox" data-chg="setui" data-k="dreAH" ${A.ah?'checked':''}> Horizontal (AH) — variação sobre ${C.refYear}</label>`}
-    <label class="chk"><input type="checkbox" data-chg="setui" data-k="dreAVM" ${A.mm?'checked':''}> Mostrar também mês a mês</label></div>
+    <label class="chk"><input type="checkbox" data-chg="setui" data-k="dreAHM" ${A.hm?'checked':''}> Horizontal (AH) — mês × mês anterior</label>
+    ${src==='base'?'':`<label class="chk"><input type="checkbox" data-chg="setui" data-k="dreAH" ${A.ah?'checked':''}> Horizontal (AH) — total × ${C.refYear}</label>`}</div>
   <div class="bar"><span class="muted">Abrir até:</span>${[['1','Nível 1'],['2','Nível 2'],['3','Nível 3'],['4','Nível 4'],['5','Nível 5'],['6','Centro de custo']].map(([l,t])=>`<button class="btn sm" data-act="drelvl" data-l="${l}">${t}</button>`).join('')}<span class="sp"></span>${accSearchBox('dreQ')}</div><div class="muted" style="font-size:12px;margin:-4px 0 8px">Clique em ▸ para abrir uma conta; na conta analítica, ▸ mostra os centros de custo. A busca mostra a conta encontrada com o caminho até ela.</div>`;
   if(src==='env'||src==='aprov')html+=`<div class="note" style="margin-bottom:10px">${src==='env'?'Inclui tudo o que já foi <b>enviado para aprovação</b> (enviado, aprovado pela Controladoria ou aprovado final)':'Inclui apenas o que tem <b>aprovação final</b>'}: contas normais pelo status do centro de custo e contas sensíveis pelo envio do responsável de cada CC. Contas normais: <b>${cov.nCC} de ${cov.tot}</b> CC(s) enviados · contas sensíveis: <b>${cov.pkSent} de ${cov.pkTot}</b> envio(s).</div>`;
   const aN=[];
   if(A.av)aN.push(A.hasRL?`<b>AV</b>: cada valor ÷ Receita Líquida${ccSel==='__all'?'':' da empresa toda'} nesta fonte.`:'<b>AV sem cálculo:</b> não há Receita Líquida nesta fonte. Escolha "Todo o orçado (inclui rascunho)" enquanto o CC da receita não for enviado.');
-  if(A.ah)aN.push(A.cmp.length?`<b>AH</b>: variação sobre ${C.refYear}; percentual negativo piora o resultado (receita menor ou despesa maior).${A.per?` Compara somente <b>${A.per}</b> dos dois anos, ${src==='real'?'os meses já realizados que também têm':'porque os outros meses não têm'} receita e custo/despesa na base de ${C.refYear}.`:''}${(src==='env'||src==='aprov')&&cov.nCC<cov.tot?' Há CCs fora desta fonte, mas a base tem todos: a comparação fica parcial.':''}${ccSel==='__all'?'':' Por centro de custo, a AH só vale se o realizado foi lançado no próprio CC.'}`:`<b>AH sem cálculo:</b> não há meses comparáveis com ${C.refYear}.`);
+  if(A.hm||A.ah)aN.push('<b>AH</b>: percentual negativo piora o resultado (receita menor ou despesa maior).'+(A.hm?' Embaixo de cada mês, compara com o <b>mês anterior</b> (Fev × Jan, Mar × Fev…).':''));
+  if(A.ah)aN.push(A.cmp.length?`<b>AH × ${C.refYear}</b> (no fim da linha): variação do total sobre ${C.refYear}.${A.per?` Compara somente <b>${A.per}</b> dos dois anos, ${src==='real'?'os meses já realizados que também têm':'porque os outros meses não têm'} receita e custo/despesa na base de ${C.refYear}.`:''}${(src==='env'||src==='aprov')&&cov.nCC<cov.tot?' Há CCs fora desta fonte, mas a base tem todos: a comparação fica parcial.':''}${ccSel==='__all'?'':' Por centro de custo, a AH só vale se o realizado foi lançado no próprio CC.'}`:`<b>AH × ${C.refYear} sem cálculo:</b> não há meses comparáveis com ${C.refYear}.`);
   if(aN.length)html+=`<div class="muted" style="font-size:12px;margin:0 0 8px">${aN.join('<br>')}</div>`;
-  html+=`<div class="panel flush"><div class="tw" style="max-height:calc(100vh - 280px);overflow:auto"><table class="t dre"><thead><tr><th>Conta</th>${MONTHS.map(m=>`<th class="num">${m}</th>`).join('')}<th class="num">Total</th>${A.av?'<th class="num" title="Total ÷ Receita Líquida">AV %</th>':''}${A.ah?`<th class="num">${C.refYear}${A.per?`<br><span style="font-weight:400">${A.per}</span>`:''}</th><th class="num" title="Variação sobre ${C.refYear}">AH %${A.per?`<br><span style="font-weight:400">${A.per}</span>`:''}</th>`:''}</tr></thead><tbody>`;
+  html+=`<div class="panel flush"><div class="tw" style="max-height:calc(100vh - 280px);overflow:auto"><table class="t dre"><thead><tr><th>Conta</th>${MONTHS.map(m=>`<th class="num">${m}</th>`).join('')}<th class="num">Total</th>${A.av?'<th class="num" title="Total ÷ Receita Líquida">AV %</th>':''}${A.ah?`<th class="num">${C.refYear}${A.per?`<br><span style="font-weight:400">${A.per}</span>`:''}</th><th class="num" title="Variação do total sobre ${C.refYear}">AH × ${C.refYear}${A.per?`<br><span style="font-weight:400">${A.per}</span>`:''}</th>`:''}</tr></thead><tbody>`;
   // v67: drilldown 1 → 2 → 3 → 4 → 5 → Centro de Custo
   const byCC=dreByCC(src,ccs,cy);
   const dreQ=ui('dreQ','');const treeRows=dreTreeRows(dreR,byCC,hideZ,ui('dreOpen',{}),dreQ,A.byCCb);
@@ -2420,7 +2424,7 @@ V.dre={title:'DRE — Demonstração do Resultado',sub:()=>cyc(SES.orc).name+' �
   treeRows.forEach(r=>{const t=sum(r.v);
     const tog=r.canOpen?`<button class="tog" data-act="dretog" data-code="${h(r.code)}" aria-label="${r.open?'Recolher':'Expandir'}">${r.open?'▾':'▸'}</button>`:'<span class="tog"></span>';
     const label=r.sub?`<b>${h(r.name)}</b>`:(r.cc?`<span class="muted">CC</span> <b>${h(r.cc)}</b> ${h(ccName(r.cc))}`:`${tog}<span class="code">${h(r.code)}</span>${r.leaf?h(r.name):`<b>${h(r.name)}</b>`}`);
-    html+=`<tr class="${r.sub?'syn l1':(r.cc?'':(r.leaf?'':'syn l'+r.level))}"><td class="ind${r.sub?1:(r.cc?6:(r.level||1))}">${label}</td>${r.v.map((v,i)=>`<td class="num${negCls(v)}">${n0(v)}${A.mm&&A.av?`<span class="avh">AV ${pctAV(A.avM(r.v,i))}</span>`:''}${A.mm&&A.ah?`<span class="avh">AH ${pct(A.ahM(r.v,r.b,i))}</span>`:''}</td>`).join('')}<td class="num${negCls(t)}"><b>${n0(t)}</b></td>${A.av?`<td class="num${negCls(A.avT(r.v))}">${pctAV(A.avT(r.v))}</td>`:''}${A.ah?`<td class="num${negCls(A.bT(r.b))}">${n0(A.bT(r.b))}</td><td class="num${negCls(A.ahT(r.v,r.b))}">${pct(A.ahT(r.v,r.b))}</td>`:''}</tr>`});
+    html+=`<tr class="${r.sub?'syn l1':(r.cc?'':(r.leaf?'':'syn l'+r.level))}"><td class="ind${r.sub?1:(r.cc?6:(r.level||1))}">${label}</td>${r.v.map((v,i)=>`<td class="num${negCls(v)}">${n0(v)}${A.av?`<span class="avh">AV ${pctAV(A.avM(r.v,i))}</span>`:''}${A.hm?`<span class="avh">AH ${i?pct(A.ahP(r.v,i)):'—'}</span>`:''}</td>`).join('')}<td class="num${negCls(t)}"><b>${n0(t)}</b></td>${A.av?`<td class="num${negCls(A.avT(r.v))}">${pctAV(A.avT(r.v))}</td>`:''}${A.ah?`<td class="num${negCls(A.bT(r.b))}">${n0(A.bT(r.b))}</td><td class="num${negCls(A.ahT(r.v,r.b))}">${pct(A.ahT(r.v,r.b))}</td>`:''}</tr>`});
   html+=`</tbody></table></div></div>`;
   html+=`<div class="panel" style="margin-top:14px"><h2>Evolução mensal — resultado</h2><div class="chart"><canvas id="ch-dre"></canvas></div></div>`;
   return html;
@@ -2436,16 +2440,19 @@ ACT.xdre=()=>{const cy=SES.orc;const src=ui('dreSrc','env');const ccSel=ui('dreC
   const mk=f=>tree.map((r,i)=>{const row=[...head(r),...f(r,i+2)];if(r.sub||(!r.leaf&&!r.cc))row.__syn=true;return row});
   const hc=[{h:'Nível',t:'s',w:7},{h:'Conta / Centro de custo',t:'s',w:56}];const mcol=t=>MONTHS.map(m=>({h:m,t,w:t==='pct'?9:undefined}));
   // Receita Líquida: aponta para a linha da planilha; com um CC filtrado ela é da empresa toda e entra como número
-  const rlRow=ccSel==='__all'?tree.findIndex(r=>r.code==='=3.1.02')+2:0;const rlRef=(col,v)=>rlRow>1?`$RL$${col}$${rlRow}`:String(v);
-  const L=i=>colL(i+2),yB=`Base ${C.refYear}`;const pv=(v,f)=>v==null?'':{f,v};const add=r=>A.cmp.map(i=>L(i)+r).join('+');
-  const addB=r=>A.cmp.map(i=>`'${yB}'!${L(i)}${r}`).join('+');const p2=A.per?` (${A.per})`:'';const colB=A.av?'Q':'P';
-  const cols=[...hc,...mcol('cur'),{h:'Total',t:'cur'}];if(A.av)cols.push({h:'AV % (s/ Receita Líquida)',t:'pct',w:13});if(A.ah)cols.push({h:`${C.refYear}${p2}`,t:'cur'},{h:`AH % s/ ${C.refYear}${p2}`,t:'pct',w:13});
-  const loc=x=>x.replace('$RL$','$');
-  const rows=mk((r,n)=>{const o=[...r.v,{f:`SUM(C${n}:N${n})`,v:sum(r.v)}];if(A.av)o.push(pv(A.avT(r.v),`O${n}/${loc(rlRef('O',sum(A.rl)))}`));
-    if(A.ah){const b=A.bT(r.b);o.push(A.cmp.length?{f:addB(n),v:b}:0,pv(A.ahT(r.v,r.b),`((${add(n)})-${colB}${n})/ABS(${colB}${n})`))}return o});
+  const rlRow=ccSel==='__all'?tree.findIndex(r=>r.code==='=3.1.02')+2:0;
+  // Aba DRE: cada mês com valor, AV % e AH % (mês × mês anterior) lado a lado
+  const L=i=>colL(i+2),yB=`Base ${C.refYear}`;const pv=(v,f)=>v==null?'':{f,v};const p2=A.per?` (${A.per})`:'';
+  const cols=[...hc],push=c=>{cols.push(c);return colL(cols.length-1)};const MV=[];
+  MONTHS.forEach((m,i)=>{MV[i]=push({h:m,t:'cur'});if(A.av)push({h:`AV % ${m}`,t:'pct',w:9});if(A.hm&&i)push({h:`AH % ${m} × ${MONTHS[i-1]}`,t:'pct',w:10})});
+  const cT=push({h:'Total',t:'cur'});if(A.av)push({h:'AV % Total',t:'pct',w:10});const cB=A.ah?push({h:`${C.refYear}${p2}`,t:'cur'}):'';const cH=A.ah?push({h:`AH % × ${C.refYear}${p2}`,t:'pct',w:13}):'';
+  const add=r=>A.cmp.map(i=>MV[i]+r).join('+');const addB=r=>A.cmp.map(i=>`'${yB}'!${L(i)}${r}`).join('+');
+  const rlRef=(col,v)=>rlRow>1?`${col}$${rlRow}`:`(${v})`;
+  const rows=mk((r,n)=>{const o=[];MONTHS.forEach((m,i)=>{o.push(r.v[i]);if(A.av)o.push(pv(A.avM(r.v,i),`${MV[i]}${n}/${rlRef(MV[i],A.rl[i])}`));if(A.hm&&i)o.push(pv(A.ahP(r.v,i),`(${MV[i]}${n}-${MV[i-1]}${n})/ABS(${MV[i-1]}${n})`))});
+    o.push({f:MV.map(c=>c+n).join('+'),v:sum(r.v)});if(A.av)o.push(pv(A.avT(r.v),`${cT}${n}/${rlRef(cT,sum(A.rl))}`));
+    if(A.ah)o.push(A.cmp.length?{f:addB(n),v:A.bT(r.b)}:0,pv(A.ahT(r.v,r.b),`((${add(n)})-${cB}${n})/ABS(${cB}${n})`));return o});
   const fz={r:1,c:2},sheets=[{name:'DRE',ws:buildSheet({cols,rows,freeze:fz})}];
-  if(A.av)sheets.push({name:'AV mensal',ws:buildSheet({cols:[...hc,...mcol('pct'),{h:'Total',t:'pct',w:9}],freeze:fz,rows:mk((r,n)=>[...MONTHS.map((_,i)=>pv(A.avM(r.v,i),`DRE!${L(i)}${n}/${rlRef(L(i),A.rl[i]).replace('$RL$','DRE!$')}`)),pv(A.avT(r.v),`DRE!P${n}`)])})});
-  if(A.ah){sheets.push({name:'AH mensal',ws:buildSheet({cols:[...hc,...mcol('pct'),{h:'Total'+p2,t:'pct',w:13}],freeze:fz,rows:mk((r,n)=>[...MONTHS.map((_,i)=>pv(A.ahM(r.v,r.b,i),`(DRE!${L(i)}${n}-'${yB}'!${L(i)}${n})/ABS('${yB}'!${L(i)}${n})`)),pv(A.ahT(r.v,r.b),`DRE!${A.av?'R':'Q'}${n}`)])})});
+  if(A.ah){sheets.push({name:`AH mensal × ${C.refYear}`,ws:buildSheet({cols:[...hc,...mcol('pct'),{h:'Total'+p2,t:'pct',w:13}],freeze:fz,rows:mk((r,n)=>[...MONTHS.map((_,i)=>pv(A.ahM(r.v,r.b,i),`(DRE!${MV[i]}${n}-'${yB}'!${L(i)}${n})/ABS('${yB}'!${L(i)}${n})`)),pv(A.ahT(r.v,r.b),`DRE!${cH}${n}`)])})});
     sheets.push({name:yB,ws:buildSheet({cols:[...hc,...mcol('cur'),{h:'Total',t:'cur'}],freeze:fz,rows:mk((r,n)=>[...(r.b||Z12()),{f:`SUM(C${n}:N${n})`,v:sum(r.b||Z12())}])})})}
   writeBook(sheets,`dre_${src}${ccSel==='__all'?'':'_'+ccSel}_${fileStamp()}.xlsx`)};
 
